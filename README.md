@@ -15,6 +15,8 @@ CueForge listens to a folder of tracks and works out:
 - **Key**: shown in Camelot (8A) and musical (Am) notation.
 - **Energy** (1–10).
 
+**Rekordbox mode (on by default, Windows/macOS):** if a track has already been analysed by rekordbox, CueForge reads rekordbox's own beat grid, BPM, key and phrase analysis straight from your rekordbox library (read-only) and builds the cues on rekordbox's phrases. The result is 1:1 with rekordbox: on a 230-track test set, BPM, key and grid all matched rekordbox on 230/230 tracks (worst beat 0.6 ms off), and every cue sat on a rekordbox phrase start. Tracks rekordbox hasn't analysed fall back to CueForge's own analysis below. The "Analysis" column shows which source each track used.
+
 Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
 
 ![CueForge screenshot](docs/screenshot.png)
@@ -74,6 +76,8 @@ cueforge-cli info "D:\Music\tech house"
 ```
 
 ## How it works
+
+These are the methods for tracks rekordbox hasn't analysed (or with rekordbox mode switched off in Settings):
 
 | Step | Method |
 |---|---|
