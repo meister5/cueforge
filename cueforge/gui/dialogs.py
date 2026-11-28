@@ -234,12 +234,14 @@ IMPORT_GUIDE = """
 <p><b>Every time you export</b></p>
 <ol>
 <li>In rekordbox's sidebar open <b>rekordbox xml</b> and click its <b>refresh</b> icon.</li>
-<li>Expand <b>Playlists</b>, right-click <b>{playlist}</b> → <b>Import Playlist</b>.</li>
-<li>For tracks already in your collection rekordbox asks <i>“Do you want to load information in the tag of the library
-being imported?”</i> → tick <b>Don't ask me again</b> and click <b>Yes</b>. That's what applies the grids and cues.</li>
+<li>Expand <b>Playlists</b>, right-click <b>{playlist}</b> → <b>Import Playlist</b> (adds the playlist).</li>
+<li>Click <b>{playlist}</b> there, press <b>Ctrl+A</b> to select all its tracks, right-click → <b>Import To Collection</b>.
+This is what applies the grids and cues to tracks that are already in your collection.</li>
+<li>rekordbox asks <i>“Do you want to load information in the tag of the library being imported?”</i> → tick
+<b>Don't ask me again</b> and click <b>Yes</b>.</li>
 </ol>
 <p>{protect_note}</p>
-<p>Want a single track instead? Open <b>rekordbox xml → All Tracks</b>, right-click it → <b>Import To Collection</b>.</p>
+<p>Just one track? Right-click it in <b>rekordbox xml</b> → <b>Import To Collection</b>.</p>
 """
 PROTECTED = ("✅ Your existing rekordbox cues and loops were kept — CueForge only filled empty pads "
              "(from <code>{rbxml}</code>).")

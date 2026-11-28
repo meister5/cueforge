@@ -209,3 +209,12 @@ def test_dj_cues_survive_repeated_protected_exports(tmp_path):
         assert hot["0"].get("Start") == "5.661" and hot["0"].get("Name") == ""
         # simulate rekordbox after import: it now holds the DJ cue + our cues
         rb = _rb_collection(tmp_path, t, [dict(m.attrib) for m in tr.findall("POSITION_MARK")])
+
+
+def test_no_duplicate_of_dj_cue(tmp_path):
+    from cueforge.rekordbox_xml import read_rekordbox_collection
+    t = make_track(tmp_path)  # our Drop 1 at 7.742
+    rb = _rb_collection(tmp_path, t, [{"Name": "", "Type": "0", "Start": "7.745", "Num": "3"}])
+    out = export([t], tmp_path / "x.xml", ExportOptions(existing=read_rekordbox_collection(rb), memory_cues=False))
+    names = [m.get("Name") for m in ET.parse(out).getroot().find("COLLECTION/TRACK").findall("POSITION_MARK")]
+    assert "Drop 1" not in names and "Intro" in names

@@ -196,6 +196,8 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
                 ET.SubElement(el, "POSITION_MARK", mine[-1])
         if opts.hot_cues:
             ours = [c for c in cues if 0 <= c.slot <= 7]
+            kept_hot_t = [float(m.get("Start", 0)) for m in keep if m.get("Num", "-1") not in ("-1", "")]
+            ours = [c for c in ours if not any(abs(c.time + off - k) < 0.05 for k in kept_hot_t)]  # DJ already has it
             if kept_slots:
                 # DJ already uses some pads: ours go to the free pads, in time order, most important first if short
                 free = [i for i in range(8) if i not in kept_slots]
