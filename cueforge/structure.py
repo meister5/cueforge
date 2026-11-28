@@ -349,7 +349,7 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
         in_name = T.get(target.kind, T["custom"])["label"]
         mix_in = max(first, in_i - lead)
         if mix_in < in_i:
-            hot.append(mk("mixin", mix_in))
+            hot.append(mk("mixin", mix_in, name=f"{T['mixin']['label']} -{(in_i - mix_in) // 4}"))
         hot.append(mk(target.kind, in_i, name=in_name, color=target.color))
     # out point: where the outro starts; else the end of the last chorus/drop; else lead bars before the end
     outro = next((c for c in secs if c.kind == "outro" and (in_i is None or c.time > beats[in_i])), None)
@@ -363,7 +363,7 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
     if out_i > earliest:
         mix_out = max(earliest, out_i - lead)
         if mix_out < out_i:
-            hot.append(mk("mixout", mix_out))
+            hot.append(mk("mixout", mix_out, name=f"{T['mixout']['label']} -{(out_i - mix_out) // 4}"))
         hot.append(mk("out", out_i))
     else:
         out_i = None

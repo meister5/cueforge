@@ -168,6 +168,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction("Re-analyze selected (discards edits)…", lambda: self.analyze_selected(force=True))
         m.addAction("Re-analyze all (discards edits)…", self.reanalyze_all)
+        m.addSeparator()
+        m.addAction("Redo cues on all tracks (keeps grid/key, discards cue edits)…", self.redo_all_cues)
         self.analyze_btn.setMenu(m)
         self.analyze_btn.clicked.connect(self.analyze_new)
         tb.addWidget(self.analyze_btn)
@@ -394,6 +396,28 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Selected tracks are already analyzed — use Re-analyze to start over.", 5000)
                 return
             self._start(todo)
+
+    def redo_all_cues(self):
+        tracks = [t for t in self.model.tracks if t.analyzed and not self.analysis.is_queued(t)]
+        if not tracks:
+            return
+        if QMessageBox.question(self, APP_NAME, f"Place cues again on all {len(tracks)} analyzed tracks with the "
+                                f"current cue style? Cues you moved or added will be replaced (Ctrl+Z undoes it per "
+                                f"track).") != QMessageBox.Yes:
+            return
+        cs = self.settings.cue_settings()
+        for t in tracks:
+            try:
+                t.checkpoint()
+                t.regenerate_cues(cs)
+                t.edited = t.reviewed = False
+                t.save()
+                self.model.refresh_track(t)
+            except Exception:
+                pass
+        self.editor.refresh()
+        self._update_counts()
+        self.statusBar().showMessage(f"Cues placed again on {len(tracks)} tracks", 6000)
 
     def reanalyze_all(self):
         if QMessageBox.question(self, APP_NAME, f"Re-analyze all {len(self.model.tracks)} tracks? All edits will be lost.") == QMessageBox.Yes:

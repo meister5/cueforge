@@ -43,6 +43,25 @@ def vocal_runs(track, t0: float, t1: float) -> list[tuple[float, float]]:
     step = (t[1] - t[0]) if len(t) > 1 else 0.05
     return [(float(t[idx[a]]), float(t[idx[b - 1]] + step)) for a, b in zip(starts, ends)]
 
+
+def mix_windows(track) -> list[tuple[float, float, str, QColor]]:
+    """(start, end, label, colour) for the phrasing mix-in (Mix In -> in point) and mix-out (Mix Out -> Out) windows."""
+    hot = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop], key=lambda c: c.time)
+    out = []
+    for kind_a, kind_b, label in (("mixin", None, "MIX IN"), ("mixout", "out", "MIX OUT")):
+        a = next((c for c in hot if c.kind == kind_a), None)
+        if a is None:
+            continue
+        b = next((c for c in hot if c.time > a.time + 0.05 and (kind_b is None or c.kind == kind_b)), None)
+        if b is None:
+            continue
+        bars = ""
+        if track.grid is not None and track.grid.bpm:
+            n = round((b.time - a.time) / (240.0 / track.grid.bpm))
+            bars = f"  ·  {n} bars → {b.name}"
+        out.append((a.time, b.time, label + bars, QColor(a.color)))
+    return out
+
 class _Base(QWidget):
     seekRequested = Signal(float)
 
@@ -125,6 +144,11 @@ class OverviewWaveform(_Base):
         # played region dim
         px = self.position / dur * w
         p.fillRect(QRectF(0, 0, px, wh), QColor(0, 0, 0, 90))
+        # phrasing mix windows
+        for a, b, _lbl, col in mix_windows(self.track):
+            c2 = QColor(col)
+            c2.setAlpha(60)
+            p.fillRect(QRectF(a / dur * w, 0, max(1.0, (b - a) / dur * w), wh), c2)
         # vocals (rekordbox vocal detection): blue line along the bottom of the waveform
         for a, b in vocal_runs(self.track, 0, dur):
             p.fillRect(QRectF(a / dur * w, wh - 3, max(1.0, (b - a) / dur * w), 3), VOX_C)
@@ -302,6 +326,24 @@ class DetailWaveform(_Base):
                 hh = vals[:, k] * scale * amp
                 xs_on = np.where(hh > 0.5)[0]
                 p.drawLines([QLineF(float(x), mid - hh[x], float(x), mid + hh[x]) for x in xs_on])
+        # phrasing mix windows: shaded band + label so the blend is obvious
+        for a, b, lbl, col in mix_windows(t):
+            if b < t0 or a > t1:
+                continue
+            xa, xb = self._t2x(a), self._t2x(b)
+            c2 = QColor(col)
+            c2.setAlpha(38)
+            p.fillRect(QRectF(xa, top, xb - xa, bottom - top), c2)
+            c3 = QColor(col)
+            c3.setAlpha(200)
+            p.fillRect(QRectF(xa, bottom - 18, xb - xa, 14), QColor(0, 0, 0, 120))
+            p.setPen(c3)
+            f2 = QFont(self.font())
+            f2.setPointSizeF(8)
+            f2.setBold(True)
+            p.setFont(f2)
+            p.drawText(QRectF(max(xa, 0) + 6, bottom - 18, max(10.0, xb - max(xa, 0) - 8), 14),
+                       Qt.AlignVCenter | Qt.AlignLeft, lbl)
         # vocals: blue line along the bottom, like rekordbox
         for a, b in vocal_runs(t, t0, t1):
             xa, xb = self._t2x(a), self._t2x(b)
