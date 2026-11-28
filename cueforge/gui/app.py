@@ -22,6 +22,10 @@ def _excepthook(exc_type, exc, tb):
 
 
 def main() -> int:
+    if "--selftest" in sys.argv:
+        from ..selftest import run
+        args = sys.argv[sys.argv.index("--selftest") + 1:]
+        return run(args)
     if sys.platform.startswith("win"):
         try:
             import ctypes

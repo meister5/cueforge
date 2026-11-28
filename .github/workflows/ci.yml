@@ -39,10 +39,12 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/meister5/cueforge/releases/download/model-v1/beat_this_final0.onnx" -OutFile models/beat_this_final0.onnx
       - name: Build
         run: pyinstaller packaging/cueforge.spec --noconfirm
-      - name: Smoke test frozen CLI-free import
+      - name: Self-test the frozen build (decode, model, analysis, export, Qt playback)
         shell: pwsh
         run: |
-          if (!(Test-Path dist/CueForge/CueForge.exe)) { throw "exe missing" }
+          $p = Start-Process dist/CueForge/CueForge.exe -ArgumentList "--selftest","$env:RUNNER_TEMP\selftest.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest.json"
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path dist/CueForge -DestinationPath CueForge-windows.zip

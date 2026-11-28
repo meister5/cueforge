@@ -1,0 +1,100 @@
+"""Self-test for packaged builds: CueForge.exe --selftest [audio file] [report.json]
+
+Checks that everything a frozen build needs is present and working: decoding, the beat model,
+analysis, rekordbox export, and Qt multimedia playback. Exit code 0 = all good."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+
+def _make_test_audio(path: Path) -> None:
+    import av
+    import numpy as np
+
+    sr = 44100
+    t = np.arange(sr * 20) / sr
+    y = np.zeros_like(t)
+    for k in range(int(20 / 0.5)):  # 120 BPM kick + hat
+        i = int(k * 0.5 * sr)
+        n = np.arange(min(4000, len(y) - i))
+        y[i:i + len(n)] += np.sin(2 * np.pi * (60 + 80 * np.exp(-n / 400)) * n / sr) * np.exp(-n / 2500)
+    y = (0.5 * y).astype(np.float32)
+    c = av.open(str(path), "w")
+    s = c.add_stream("pcm_s16le", rate=sr)
+    s.layout = "mono"
+    fr = av.AudioFrame.from_ndarray(y[None, :], format="flt", layout="mono")
+    fr.sample_rate = sr
+    for p in s.encode(fr):
+        c.mux(p)
+    for p in s.encode(None):
+        c.mux(p)
+    c.close()
+
+
+def run(argv: list[str]) -> int:
+    report: dict = {"ok": False, "steps": {}}
+    tmp = Path(tempfile.mkdtemp(prefix="cueforge-selftest-"))
+    audio = Path(argv[0]) if argv and not argv[0].endswith(".json") else None
+    out = Path(next((a for a in argv if a.endswith(".json")), str(tmp / "selftest.json")))
+
+    def step(name, fn):
+        t0 = time.time()
+        try:
+            r = fn()
+            report["steps"][name] = {"ok": True, "seconds": round(time.time() - t0, 2), "result": r}
+            return r
+        except Exception as e:
+            report["steps"][name] = {"ok": False, "error": f"{e.__class__.__name__}: {e}", "trace": traceback.format_exc()}
+            raise
+
+    try:
+        from . import __version__, beatmodel
+        report["version"] = __version__
+        if audio is None:
+            audio = tmp / "test.wav"
+            step("make_audio", lambda: _make_test_audio(audio) or str(audio))
+        step("model_present", lambda: str(beatmodel.model_path() or beatmodel.download_model()))
+
+        from .library import Track, analyze
+        t = Track.from_path(audio)
+        step("analyze", lambda: (lambda tr: {"bpm": tr.bpm, "key": tr.key, "energy": tr.energy,
+                                             "cues": [c.name for c in tr.cues]})(analyze(t)))
+
+        from .rekordbox_xml import export, read_xml
+        step("export", lambda: len(read_xml(export([t], tmp / "x.xml"))))
+
+        def player():
+            from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance() or QApplication([])
+            mp = QMediaPlayer()
+            ao = QAudioOutput()
+            mp.setAudioOutput(ao)
+            loop = QEventLoop()
+            mp.mediaStatusChanged.connect(lambda s: loop.quit() if s in (QMediaPlayer.LoadedMedia, QMediaPlayer.InvalidMedia) else None)
+            QTimer.singleShot(8000, loop.quit)
+            mp.setSource(QUrl.fromLocalFile(str(audio)))
+            loop.exec()
+            st = mp.mediaStatus()
+            _ = (app, QCoreApplication)
+            if st != QMediaPlayer.LoadedMedia:
+                raise RuntimeError(f"media status {st}")
+            return {"duration_ms": mp.duration()}
+
+        step("playback", player)
+        report["ok"] = True
+    except Exception:
+        pass
+    out.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print(json.dumps(report, indent=1))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))
