@@ -17,6 +17,13 @@ CueForge listens to a folder of tracks and works out:
 
 **Rekordbox mode (on by default, Windows/macOS):** if a track has already been analysed by rekordbox, CueForge reads rekordbox's own beat grid, BPM, key and phrase analysis straight from your rekordbox library (read-only) and builds the cues on rekordbox's phrases. The result is 1:1 with rekordbox: on a 230-track test set, BPM, key and grid all matched rekordbox on 230/230 tracks (worst beat 0.6 ms off), and every cue sat on a rekordbox phrase start. Tracks rekordbox hasn't analysed fall back to CueForge's own analysis below. The "Analysis" column shows which source each track used.
 
+**Two cue styles** (switch with the *Cues* dropdown in the toolbar):
+
+- **Standard**: a hot cue on every section: Intro, Verse, Chorus, Drop, Break, Outro.
+- **Phrasing**, the "8 bars before" mixing method: **A Mix In** sits 8 bars before **B**, the first chorus or drop (where the track should be fully in). **C Mix Out** sits 8 bars before **D Out**, where the outro starts and the track should be fully out. **E** and **F** are 4-bar loops on the intro and the out point, to stretch a blend. **G–H** are the next choruses or drops. Every section is still marked with a memory cue. The 8 bars and the loop length can be changed in Settings.
+
+Any cue can be turned into a loop (right-click → Loop), and loops are exported to rekordbox as real hot loops.
+
 Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
 
 ![CueForge screenshot](docs/screenshot.png)
