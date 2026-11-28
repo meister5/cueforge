@@ -348,17 +348,23 @@ def place_loops(track: Track) -> None:
             scale_cache[n] = float(np.median(ds)) if ds else 1.0
         return max(scale_cache[n], 1e-6)
 
+    dbg = os.environ.get("CUEFORGE_DEBUG_LOOPS")
+
     def score(i: int, n: int, a_pref: float, b_pref: float) -> float:
         t0, t1 = beats[i], beats[min(len(beats) - 1, i + n)]
         seam = min(chunk_dist(i, i + n, n), chunk_dist(i - n, i, n)) / scale(n)   # < 1: repeats better than usual
         sc = 2.0 * (seam if np.isfinite(seam) else 3.0)
+        parts = [f"seam {seam:.2f}"]
         if F is not None and i + n <= len(F):
             e = F[i:i + n, :4].mean(1) + F[i:i + n, 4:].mean(1)
             half = n // 2
-            sc += 1.5 * min(1.0, abs(float(e[half:].mean() - e[:half].mean())))   # risers / drops inside the loop
+            rise = min(1.0, abs(float(e[half:].mean() - e[:half].mean())))
+            sc += 1.5 * rise   # risers / drops inside the loop
+            parts.append(f"rise {rise:.2f}")
         f = track.vocal_fraction(t0, t1)
         if f is not None:
             sc += 1.0 * f
+            parts.append(f"vox {f:.2f}")
         if loud is not None:   # near-silence only: a quiet intro is fine, ramps are caught by the riser term
             lv, med = loud
             seg = lv[int(max(0, t0) * WAVE_FPS):int(max(0, t1) * WAVE_FPS)]
@@ -368,6 +374,8 @@ def place_loops(track: Track) -> None:
                 sc += 6.0 * max(0.0, 0.3 - r) + 4.0 * max(0.0, 0.12 - lo)
         if not (a_pref - 0.05 <= t0 and t1 <= b_pref + 0.05):
             sc += 0.15
+        if dbg:
+            print(f"    loop @ {t0:7.2f}-{t1:7.2f}: score {sc:.2f}  " + " ".join(parts))
         return sc
 
     def best(a: float, b: float, n: int, a_pref: float, b_pref: float, fallback: float) -> float:
