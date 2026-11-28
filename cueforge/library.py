@@ -349,6 +349,19 @@ def place_loops(track: Track) -> None:
         return max(scale_cache[n], 1e-6)
 
     dbg = os.environ.get("CUEFORGE_DEBUG_LOOPS")
+    # section starts (rekordbox phrases / detected sections), used to keep loops phrase-aligned
+    bounds = sorted({round(c.time, 3) for c in track.cues
+                     if c.kind not in ("mixin", "mixout", "loop", "custom") and not c.is_loop})
+    bar_len = 4 * bl
+
+    def fill_score(i: int, n: int) -> float:
+        """How much the loop's last bar differs from its other bars (a fill / transition), ~1 = typical."""
+        if F is None or n < 8 or i + n > len(F):
+            return 0.0
+        bars = F[i:i + n].reshape(n // 4, 4, -1).mean(1)
+        d_last = float(np.abs(bars[-1] - bars[:-1].mean(0)).mean())
+        d_typ = float(np.median([np.abs(bars[k] - bars[:-1].mean(0)).mean() for k in range(len(bars) - 1)]) + 1e-6)
+        return d_last / max(d_typ, scale(4) * 0.25)
 
     def score(i: int, n: int, a_pref: float, b_pref: float) -> float:
         t0, t1 = beats[i], beats[min(len(beats) - 1, i + n)]
@@ -372,6 +385,23 @@ def place_loops(track: Track) -> None:
                 r = float(seg.mean()) / max(med, 1e-6)
                 lo = float(np.percentile(seg, 10)) / max(med, 1e-6)
                 sc += 6.0 * max(0.0, 0.3 - r) + 4.0 * max(0.0, 0.12 - lo)
+        fl = fill_score(i, n)
+        if fl > 1.3:
+            sc += 0.5 * min(3.0, fl - 1.3)
+            parts.append(f"fill {fl:.1f}")
+        # phrasing: the bars that lead into the next section carry fills/transitions -> don't end a loop there;
+        # loops that start on a phrase (or 4 bars into one) are what a DJ would pick
+        if any(abs(t1 - b) < 0.06 for b in bounds):
+            sc += 0.6
+            parts.append("ends-at-section")
+        prev = [b for b in bounds if b <= t0 + 0.06]
+        if prev:
+            off = (t0 - prev[-1]) / bar_len
+            if abs(off - round(off)) < 0.1 and int(round(off)) % 4 == 0:
+                sc -= 0.25 if int(round(off)) == 0 else 0.1
+            else:
+                sc += 0.4
+                parts.append("off-phrase")
         if not (a_pref - 0.05 <= t0 and t1 <= b_pref + 0.05):
             sc += 0.15
         if dbg:
