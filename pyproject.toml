@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cueforge"
+version = "1.0.0"
+description = "Automatic hot cues, beat grids, key and energy tagging for DJs — review in a GUI, export to Rekordbox."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Eren Altuntas" }]
+keywords = ["dj", "rekordbox", "hot cues", "beat tracking", "music analysis"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+    "Environment :: X11 Applications :: Qt",
+]
+dependencies = [
+    "numpy>=1.26",
+    "onnxruntime>=1.18",
+    "av>=12",
+    "mutagen>=1.47",
+    "platformdirs>=4",
+    "PySide6>=6.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6"]
+
+[project.scripts]
+cueforge-cli = "cueforge.cli:main"
+
+[project.gui-scripts]
+cueforge = "cueforge.gui.app:main"
+
+[project.urls]
+Homepage = "https://github.com/meister5/cueforge"
+Issues = "https://github.com/meister5/cueforge/issues"
+
+[tool.setuptools.packages.find]
+include = ["cueforge*"]
+
+[tool.setuptools.package-data]
+cueforge = ["assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

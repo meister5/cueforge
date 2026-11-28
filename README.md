@@ -1,0 +1,97 @@
+<p align="center"><img src="cueforge/assets/cueforge.png" width="96" alt="CueForge icon"></p>
+
+<h1 align="center">CueForge</h1>
+
+<p align="center"><b>Automatic hot cues, beat grids, key and energy for DJs — review everything in one window, then export to rekordbox.</b><br>
+Free and open source. Runs locally on your computer. No account, no subscription.</p>
+
+---
+
+CueForge listens to a folder of tracks and works out:
+
+- **Beat grid**: BPM and where bar 1 starts, from a state-of-the-art neural beat/downbeat tracker. Tracks with drifting tempo get a variable grid.
+- **Structure**: where the drops, breakdowns and outro are, aligned to phrases.
+- **Hot cues A–H and memory cues**: Intro, Drop 1, Break, Drop 2, …, Outro, colour-coded and snapped to the grid.
+- **Key**: shown in Camelot (8A) and musical (Am) notation.
+- **Energy** (1–10).
+
+Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
+
+![CueForge screenshot](docs/screenshot.png)
+
+## Download
+
+**Windows:** grab `CueForge-windows.zip` from the [latest release](https://github.com/meister5/cueforge/releases/latest), unzip it, and run `CueForge.exe`. The beat model is bundled, so nothing else needs installing.
+
+**From source (Windows / macOS / Linux, Python 3.10+):**
+
+```bash
+git clone https://github.com/meister5/cueforge
+cd cueforge
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -e .
+cueforge            # launches the app (first analysis downloads the 85 MB beat model once)
+```
+
+## How to use it
+
+1. **Open folder**: choose a folder of tracks (mp3, m4a/aac/alac, flac, wav, aiff). Sub-folders are included.
+2. **Analyze**: takes a few seconds per track and runs in the background. Results are cached, so re-opening a folder is instant.
+3. **Review**: click a track, press <kbd>Space</kbd> to listen, and press <kbd>1</kbd>–<kbd>8</kbd> to jump to cues A–H. Tracks flagged **Check grid** have low tempo confidence or variable tempo, so look at those first (use the *Needs a look* filter). Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to mark a track reviewed and go to the next one.
+4. **Export to rekordbox**: writes one XML file. Keep exporting to the same file and CueForge keeps all your playlists in it.
+5. **In rekordbox** (one-time setup): *Preferences → Advanced → Database → rekordbox xml → Imported Library*, then choose the exported file. *Preferences → View → Layout*, then tick **rekordbox xml**. After that, in the sidebar open **rekordbox xml → Playlists**, right-click your playlist and choose **Import Playlist**.
+
+### Editing
+
+| Do this | How |
+|---|---|
+| Play / pause | <kbd>Space</kbd> |
+| Jump to hot cue A–H and play | <kbd>1</kbd>–<kbd>8</kbd> or click the pad |
+| Set hot cue A–H at the playhead | <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>8</kbd>, or click an empty pad |
+| Add memory cue | <kbd>M</kbd> |
+| Move a cue | drag its flag (snaps to beats; hold <kbd>Alt</kbd> for free placement), or select it and press <kbd>Ctrl</kbd>+<kbd>←</kbd>/<kbd>→</kbd> |
+| Rename / recolour / reassign pad | double-click the flag, or right-click it or the pad |
+| Delete selected cue | <kbd>Delete</kbd> |
+| Move the playhead | <kbd>←</kbd>/<kbd>→</kbd> one beat · <kbd>Shift</kbd> one bar · <kbd>Ctrl</kbd> four bars, or drag the waveform |
+| Fix the grid | BPM box, ÷2 / ×2, nudge ±5 ms, *Beat 1 ◀ ▶* to move the downbeat, *Set Beat 1 here* |
+| Start over on a track | *Re-detect cues*, or *Analyze ▾ → Re-analyze selected* |
+| Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> |
+| Next / previous track | <kbd>↓</kbd> / <kbd>↑</kbd> |
+
+You can change cue labels and colours, add build-up cues, change the tempo range and other options in **⚙ Settings**.
+
+### Command line
+
+```bash
+cueforge-cli analyze "D:\Music\tech house" --export "D:\cueforge.xml"
+cueforge-cli info "D:\Music\tech house"
+```
+
+## How it works
+
+| Step | Method |
+|---|---|
+| Decoding | FFmpeg (PyAV), mono 22.05 kHz |
+| Beats and downbeats | [Beat This!](https://github.com/CPJKU/beat_this) (Foscarin, Schlüter & Widmer, ISMIR 2024), run through ONNX Runtime with no PyTorch needed |
+| Grid | Tempo from autocorrelation and a comb filter, then a robust least-squares fit of every detected beat. The bar phase comes from the downbeat activations. A drift check switches to a dynamic-programming variable grid when needed. |
+| Sections | Per-bar sub-bass and full-band energy, smoothed, with short fills ignored and boundaries snapped to the phrase |
+| Cues | Intro / Drop *n* / Break *n* / Outro at section starts. Pads are assigned in time order, with intro, drops and outro prioritised when there are more than 8. |
+| Key | Chroma from a high-resolution STFT, matched against major/minor key profiles |
+| Energy | Loudness, low-end weight, brightness, percussive density and tempo of the main sections |
+
+Analysis results and your edits are stored in your user data folder (`%LOCALAPPDATA%\CueForge` on Windows), not next to your music.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+pyinstaller packaging/cueforge.spec --noconfirm   # Windows build (put the model in models/ first)
+```
+
+The ONNX model can be regenerated from the official checkpoint with `tools/export_model.py`.
+
+## License
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). rekordbox is a trademark of AlphaTheta Corporation. CueForge is not affiliated with AlphaTheta.

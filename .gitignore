@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+models/*.onnx
+!models/.gitkeep
+.pytest_cache/
+*.xml.tmp
