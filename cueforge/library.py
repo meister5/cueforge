@@ -19,7 +19,7 @@ from .grid import Grid, estimate_grid
 from .paths import cache_dir
 from .structure import Cue, CueSettings, Segment, assign_slots, bar_features, find_segments, generate_cues
 
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 SR = beatmodel.SR
 
 

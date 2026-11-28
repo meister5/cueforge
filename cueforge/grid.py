@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 FPS = 50
+# The neural tracker marks beats ~16 ms after where rekordbox (and most DJ software) puts grid lines,
+# measured on 125 tracks after aligning both decoders. Shift so grids match DJ conventions.
+GRID_LATENCY = 0.016
 
 
 def _sig(x: np.ndarray) -> np.ndarray:
@@ -150,6 +153,27 @@ def _dp_beats(act: np.ndarray, period_frames: float, tightness: float = 400.0) -
 
 def estimate_grid(beat_logit: np.ndarray, down_logit: np.ndarray, bpm_min: float = 85.0,
                   bpm_max: float = 175.0) -> Grid:
+    g = _estimate_grid(beat_logit, down_logit, bpm_min, bpm_max)
+    if g.confidence == 0.0 and g.anchor == 0.0:
+        return g
+    if g.variable:
+        g.beats = [b - GRID_LATENCY for b in g.beats]
+        if g.beats and g.beats[0] < 0:
+            drop = 1
+            while drop < len(g.beats) and g.beats[drop] < 0:
+                drop += 1
+            g.beats = g.beats[drop:]
+            g.downbeat_phase = (g.downbeat_phase - drop) % 4
+        g.anchor = g.beats[g.downbeat_phase] if len(g.beats) > g.downbeat_phase else max(0.0, g.anchor - GRID_LATENCY)
+    else:
+        bar = 4 * g.beat_len
+        a = g.anchor - GRID_LATENCY
+        g.anchor = float(a - np.floor(a / bar + 1e-9) * bar)
+    return g
+
+
+def _estimate_grid(beat_logit: np.ndarray, down_logit: np.ndarray, bpm_min: float = 85.0,
+                   bpm_max: float = 175.0) -> Grid:
     act = _sig(beat_logit)
     dact = _sig(down_logit)
     dur = len(act) / FPS

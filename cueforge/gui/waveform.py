@@ -175,6 +175,7 @@ class DetailWaveform(_Base):
         self._drag_cue: Cue | None = None
         self._scrub_from: tuple[float, float] | None = None
         self._moved = False
+        self._flags: list[tuple[QRectF, Cue]] = []
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.OpenHandCursor)
 
@@ -192,11 +193,14 @@ class DetailWaveform(_Base):
     def _cue_at(self, x: float, y: float) -> Cue | None:
         if not self.track:
             return None
-        best, bd = None, 7.0
+        # flags drawn last are on top
+        for r, c in reversed(self._flags):
+            if r.adjusted(-4, -4, 4, 4).contains(QPointF(x, y)) and c in self.track.cues:
+                return c
+        best, bd = None, 6.0
         for c in self.track.cues:
             d = abs(self._t2x(c.time) - x)
-            on_flag = y <= self.FLAG_H + 2 or y >= self.height() - 12
-            if d < bd and (on_flag or d < 3):
+            if d < bd:
                 best, bd = c, d
         return best
 
@@ -280,6 +284,7 @@ class DetailWaveform(_Base):
         bold.setPointSizeF(8)
         bold.setBold(True)
         p.setFont(bold)
+        self._flags = []
         for c in sorted(t.cues, key=lambda c: c.time):
             x = self._t2x(c.time)
             if x < -150 or x > w + 10:
@@ -292,6 +297,7 @@ class DetailWaveform(_Base):
                 label = f"{SLOT_LETTERS[c.slot]}  {c.name}"
                 tw = p.fontMetrics().horizontalAdvance(label) + 10
                 r = QRectF(x, 0, tw, self.FLAG_H)
+                self._flags.append((QRectF(r), c))
                 path = QPainterPath()
                 path.addRoundedRect(r, 3, 3)
                 p.fillPath(path, col)
@@ -304,6 +310,7 @@ class DetailWaveform(_Base):
                 p.setPen(Qt.NoPen)
                 p.setBrush(col)
                 p.drawPolygon(QPolygonF([QPointF(x - 6, h), QPointF(x + 6, h), QPointF(x, h - 9)]))
+                self._flags.append((QRectF(x - 7, h - 12, 14, 12), c))
                 p.setPen(col)
                 p.drawText(QPointF(x + 6, top + 12), c.name)
         # playhead

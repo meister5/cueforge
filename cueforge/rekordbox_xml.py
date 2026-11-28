@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from . import __version__
-from .audio import KIND
+from .audio import KIND, rekordbox_time_offset
 from .library import Track
 
 
@@ -22,6 +22,7 @@ class ExportOptions:
     write_key: bool = True
     energy_to_comments: bool = True
     energy_to_rating: bool = False
+    decoder_compensation: bool = True   # shift M4A/AAC times by the encoder delay rekordbox doesn't trim
 
 
 def path_to_location(path: Path) -> str:
@@ -99,6 +100,7 @@ def build_tree(tracks: list[Track], opts: ExportOptions) -> ET.ElementTree:
             "Mix": "",
         }
         el = ET.SubElement(coll, "TRACK", attrs)
+        off = rekordbox_time_offset(t.path) if opts.decoder_compensation else 0.0
         g = t.grid
         if opts.beat_grid and g is not None and g.bpm > 0:
             if g.variable and len(g.beats) > 8:
@@ -107,20 +109,20 @@ def build_tree(tracks: list[Track], opts: ExportOptions) -> ET.ElementTree:
                 # one TEMPO marker per bar (on each downbeat), tempo of that bar
                 for k in range(ph, len(beats) - 4, 4):
                     bpm = 240.0 / (beats[k + 4] - beats[k])
-                    ET.SubElement(el, "TEMPO", Inizio=f"{beats[k]:.3f}", Bpm=f"{bpm:.2f}", Metro="4/4", Battito="1")
+                    ET.SubElement(el, "TEMPO", Inizio=f"{beats[k] + off:.3f}", Bpm=f"{bpm:.2f}", Metro="4/4", Battito="1")
             else:
-                ET.SubElement(el, "TEMPO", Inizio=f"{g.anchor:.3f}", Bpm=f"{g.bpm:.2f}", Metro="4/4", Battito="1")
+                ET.SubElement(el, "TEMPO", Inizio=f"{g.anchor + off:.3f}", Bpm=f"{g.bpm:.2f}", Metro="4/4", Battito="1")
         cues = sorted(t.cues, key=lambda c: c.time)
         if opts.memory_cues:
             for c in cues:
                 r, gg, b = _rgb(c.color)
-                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time:.3f}", Num="-1",
+                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num="-1",
                               Red=str(r), Green=str(gg), Blue=str(b))
         if opts.hot_cues:
             for c in cues:
                 if 0 <= c.slot <= 7:
                     r, gg, b = _rgb(c.color)
-                    ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time:.3f}", Num=str(c.slot),
+                    ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(c.slot),
                                   Red=str(r), Green=str(gg), Blue=str(b))
     pls = ET.SubElement(root, "PLAYLISTS")
     rootnode = ET.SubElement(pls, "NODE", Type="0", Name="ROOT", Count="1")

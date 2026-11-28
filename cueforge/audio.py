@@ -112,6 +112,79 @@ def read_tags(path: str | Path) -> Tags:
     return t
 
 
+def _mp4_edit_offset(path: Path) -> float:
+    """Seconds of encoder priming that FFmpeg trims via the MP4 edit list (elst media_time) but
+    rekordbox does not. rekordbox's timeline is therefore later by this amount."""
+    import struct
+
+    containers = {b"moov", b"trak", b"edts", b"mdia"}
+    found: dict = {}
+
+    def walk(f, end, depth=0):
+        while f.tell() + 8 <= end and depth < 8:
+            start = f.tell()
+            hdr = f.read(8)
+            size, typ = struct.unpack(">I4s", hdr)
+            if size == 1:
+                size = struct.unpack(">Q", f.read(8))[0]
+            elif size == 0:
+                size = end - start
+            if size < 8:
+                return
+            if typ == b"trak":
+                found["cur"] = {}
+            if typ in containers:
+                walk(f, start + size, depth + 1)
+                if typ == b"trak":
+                    cur = found.pop("cur", {})
+                    if cur.get("audio") and "media_time" in cur and "timescale" in cur and "audio_trak" not in found:
+                        found["audio_trak"] = cur
+            elif typ == b"elst" and "cur" in found:
+                ver = f.read(1)[0]
+                f.read(3)
+                n = struct.unpack(">I", f.read(4))[0]
+                for _ in range(n):
+                    if ver == 1:
+                        _dur, mt = struct.unpack(">Qq", f.read(16))
+                    else:
+                        _dur, mt = struct.unpack(">Ii", f.read(8))
+                    f.read(4)
+                    if mt >= 0:  # first non-empty edit
+                        found["cur"]["media_time"] = mt
+                        break
+            elif typ == b"mdhd" and "cur" in found:
+                ver = f.read(1)[0]
+                f.read(3)
+                f.read(16 if ver == 1 else 8)
+                found["cur"]["timescale"] = struct.unpack(">I", f.read(4))[0]
+            elif typ == b"hdlr" and "cur" in found:
+                f.read(8)
+                found["cur"]["audio"] = f.read(4) == b"soun"
+            f.seek(start + size)
+
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            end = f.tell()
+            f.seek(0)
+            walk(f, end)
+    except Exception:
+        return 0.0
+    tr = found.get("audio_trak")
+    if not tr or tr["timescale"] <= 0:
+        return 0.0
+    off = tr["media_time"] / tr["timescale"]
+    return off if 0 <= off < 0.5 else 0.0
+
+
+def rekordbox_time_offset(path: str | Path) -> float:
+    """Seconds to ADD to CueForge (FFmpeg) times so they land on the same audio in rekordbox."""
+    p = Path(path)
+    if p.suffix.lower() in (".m4a", ".mp4", ".aac", ".alac"):
+        return _mp4_edit_offset(p)
+    return 0.0
+
+
 def scan_folder(folder: str | Path, recursive: bool = True) -> list[Path]:
     root = Path(folder)
     it = root.rglob("*") if recursive else root.glob("*")
