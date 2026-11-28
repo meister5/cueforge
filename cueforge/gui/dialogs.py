@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QRadioButton, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QRadioButton, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import __version__
 from ..settings import AppSettings
@@ -93,8 +93,8 @@ def default_export_path() -> str:
 class ExportDialog(QDialog):
     def __init__(self, settings: AppSettings, playlist: str, n_all: int, n_reviewed: int, n_selected: int, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Export to Rekordbox")
-        self.setMinimumWidth(560)
+        self.setWindowTitle("Export to rekordbox")
+        self.setMinimumWidth(660)
         self.settings = settings
         lay = QVBoxLayout(self)
 
@@ -130,14 +130,39 @@ class ExportDialog(QDialog):
             gl.addWidget(r)
         lay.addWidget(g)
 
+        pg = QGroupBox("Your existing rekordbox cues")
+        pl = QVBoxLayout(pg)
+        self.protect = QCheckBox("Keep hot cues, memory cues and loops I already set in rekordbox")
+        self.protect.setChecked(settings.protect_existing)
+        pl.addWidget(self.protect)
+        for line in ("rekordbox replaces a track's cues when it imports it. To keep yours, first export your collection",
+                     "in rekordbox (<b>File → Export Collection in xml format</b>) and pick that file below.",
+                     "CueForge then puts your cues back exactly and only fills your empty pads."):
+            hl = QLabel(line)
+            hl.setObjectName("muted")
+            pl.addWidget(hl)
+        rrow = QHBoxLayout()
+        self.rbxml = QLineEdit(settings.rekordbox_collection_xml)
+        self.rbxml.setPlaceholderText("rekordbox collection XML (exported from rekordbox)")
+        rb_browse = QPushButton("Browse…")
+        rb_browse.clicked.connect(self._browse_rb)
+        rrow.addWidget(self.rbxml, 1)
+        rrow.addWidget(rb_browse)
+        pl.addLayout(rrow)
+        self.protect.toggled.connect(lambda on: (self.rbxml.setEnabled(on), rb_browse.setEnabled(on)))
+        self.rbxml.setEnabled(self.protect.isChecked())
+        rb_browse.setEnabled(self.protect.isChecked())
+        lay.addWidget(pg)
+
         o = QGroupBox("Include")
         ol = QGridLayout(o)
         self.c_hot = QCheckBox("Hot cues (pads A–H)")
         self.c_mem = QCheckBox("Memory cues")
         self.c_grid = QCheckBox("Beat grid / BPM")
-        self.c_key = QCheckBox("Key")
+        self.c_key = QCheckBox("Key (replaces rekordbox's key)")
         self.c_ecom = QCheckBox("Energy + Camelot key in Comments")
-        self.c_erat = QCheckBox("Energy as star rating")
+        self.c_ecom.setToolTip("Added after your own comment, e.g. 'banger [Energy 7 | 8A]'")
+        self.c_erat = QCheckBox("Energy as star rating (replaces your stars)")
         for w, v in ((self.c_hot, settings.export_hot_cues), (self.c_mem, settings.export_memory_cues),
                      (self.c_grid, settings.export_beat_grid), (self.c_key, settings.export_key),
                      (self.c_ecom, settings.export_energy_comments), (self.c_erat, settings.export_energy_rating)):
@@ -165,10 +190,27 @@ class ExportDialog(QDialog):
                 p += ".xml"
             self.path.setText(p)
 
+    def _browse_rb(self):
+        p, _ = QFileDialog.getOpenFileName(self, "rekordbox collection XML", self.rbxml.text() or str(Path.home()),
+                                           "rekordbox XML (*.xml)")
+        if p:
+            self.rbxml.setText(p)
+
     def _accept(self):
         if not self.path.text().strip():
             return
+        if self.protect.isChecked():
+            rb = self.rbxml.text().strip()
+            if not rb or not Path(rb).is_file():
+                QMessageBox.warning(self, "Export", "To keep your existing cues, choose the collection XML you exported from "
+                                    "rekordbox (File → Export Collection in xml format) — or untick the option.")
+                return
+            if Path(rb).resolve() == Path(self.path.text().strip()).resolve():
+                QMessageBox.warning(self, "Export", "The rekordbox collection XML must be a different file from CueForge's export.")
+                return
         s = self.settings
+        s.protect_existing = self.protect.isChecked()
+        s.rekordbox_collection_xml = self.rbxml.text().strip()
         s.export_path = self.path.text().strip()
         s.export_merge = self.merge.isChecked()
         s.export_hot_cues, s.export_memory_cues = self.c_hot.isChecked(), self.c_mem.isChecked()
@@ -185,35 +227,42 @@ IMPORT_GUIDE = """
 <h3>Import into rekordbox</h3>
 <p><b>One-time setup</b></p>
 <ol>
-<li>Open rekordbox → <b>Preferences</b> (gear icon) → <b>Advanced</b> → <b>Database</b>.</li>
-<li>Under <b>rekordbox xml → Imported Library</b>, click <b>Browse</b> and choose:<br><code>{path}</code></li>
-<li>Go to <b>Preferences → View → Layout</b> and tick <b>rekordbox xml</b> so it shows in the left sidebar.</li>
+<li>rekordbox → <b>Preferences</b> (gear icon) → <b>Advanced</b> → <b>Database</b> → <b>rekordbox xml</b> →
+<b>Imported Library</b> → <b>Browse</b>, and choose:<br><code>{path}</code></li>
+<li><b>Preferences → View → Layout</b> → tick <b>rekordbox xml</b> (under Media Browser).</li>
 </ol>
 <p><b>Every time you export</b></p>
 <ol>
-<li>In the sidebar, click the <b>refresh</b> icon next to <b>rekordbox xml</b> (or restart rekordbox).</li>
-<li>Expand <b>rekordbox xml → Playlists</b>, right-click <b>{playlist}</b> → <b>Import Playlist</b>.</li>
-<li>The playlist appears under <b>Playlists</b> with your grids and cues.</li>
+<li>In rekordbox's sidebar open <b>rekordbox xml</b> and click its <b>refresh</b> icon.</li>
+<li>Expand <b>Playlists</b>, right-click <b>{playlist}</b> → <b>Import Playlist</b>.</li>
+<li>For tracks already in your collection rekordbox asks <i>“Do you want to load information in the tag of the library
+being imported?”</i> → tick <b>Don't ask me again</b> and click <b>Yes</b>. That's what applies the grids and cues.</li>
 </ol>
-<p><b>Tracks already in your collection:</b> rekordbox keeps existing hot cues and memory cues; CueForge's cues are
-added only to empty pads, and its beat grid replaces rekordbox's. To fully replace cues, delete the old ones in rekordbox
-first (select tracks → right-click → <i>Remove</i> hot cues) and import again.</p>
+<p>{protect_note}</p>
+<p>Want a single track instead? Open <b>rekordbox xml → All Tracks</b>, right-click it → <b>Import To Collection</b>.</p>
 """
+PROTECTED = ("✅ Your existing rekordbox cues and loops were kept — CueForge only filled empty pads "
+             "(from <code>{rbxml}</code>).")
+UNPROTECTED = ("⚠ rekordbox <b>replaces</b> the cues of tracks it imports. You didn't use “Keep my existing rekordbox "
+               "cues”, so any hot cues you set yourself on these tracks will be overwritten. If that matters, cancel now "
+               "and export again with that option on.")
+
 
 
 class ExportDoneDialog(QDialog):
-    def __init__(self, path: str, playlist: str, count: int, parent=None):
+    def __init__(self, path: str, playlist: str, count: int, protected_from: str = "", parent=None):
         super().__init__(parent)
         self.setWindowTitle("Export complete")
-        self.setMinimumSize(560, 470)
+        self.setMinimumSize(620, 500)
         self.path = path
         lay = QVBoxLayout(self)
-        h = QLabel(f"✅  Exported <b>{count}</b> tracks to playlist <b>{playlist}</b>")
-        h.setObjectName("h1")
+        h = QLabel(f"<span style='font-size:13pt;font-weight:700'>✅  Exported {count} tracks</span><br>"
+                   f"<span style='color:{theme.MUTED}'>Playlist <b>{playlist}</b> in {Path(path).name}</span>")
         lay.addWidget(h)
         tb = QTextBrowser()
         tb.setOpenExternalLinks(True)
-        tb.setHtml(IMPORT_GUIDE.format(path=path, playlist=playlist))
+        note = PROTECTED.format(rbxml=protected_from) if protected_from else UNPROTECTED
+        tb.setHtml(IMPORT_GUIDE.format(path=path, playlist=playlist, protect_note=note))
         lay.addWidget(tb, 1)
         row = QHBoxLayout()
         b1 = QPushButton("Copy file path")

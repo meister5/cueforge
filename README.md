@@ -39,8 +39,13 @@ cueforge            # launches the app (first analysis downloads the 85 MB beat 
 1. **Open folder**: choose a folder of tracks (mp3, m4a/aac/alac, flac, wav, aiff). Sub-folders are included.
 2. **Analyze**: takes a few seconds per track and runs in the background. Results are cached, so re-opening a folder is instant.
 3. **Review**: click a track, press <kbd>Space</kbd> to listen, and press <kbd>1</kbd>–<kbd>8</kbd> to jump to cues A–H. Tracks flagged **Check grid** have low tempo confidence or variable tempo, so look at those first (use the *Needs a look* filter). Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> to mark a track reviewed and go to the next one.
-4. **Export to rekordbox**: writes one XML file. Keep exporting to the same file and CueForge keeps all your playlists in it.
-5. **In rekordbox** (one-time setup): *Preferences → Advanced → Database → rekordbox xml → Imported Library*, then choose the exported file. *Preferences → View → Layout*, then tick **rekordbox xml**. After that, in the sidebar open **rekordbox xml → Playlists**, right-click your playlist and choose **Import Playlist**.
+4. **Export to rekordbox**: writes one XML file. Keep exporting to the same file and CueForge keeps all your playlists in it. Playlists are named "*folder* (CueForge)", so they never clash with your own.
+5. **In rekordbox**, do this once: *Preferences → Advanced → Database → rekordbox xml → Imported Library* and choose the exported file, then *Preferences → View → Layout* and tick **rekordbox xml**.
+   After each export: open **rekordbox xml** in the sidebar, click its refresh icon, right-click your playlist and choose **Import Playlist**. When asked *"load information in the tag of the library being imported?"*, tick *Don't ask me again* and click **Yes**.
+
+> **Already have cues in rekordbox?** When rekordbox imports a track it *replaces* that track's cues. To keep the ones you set yourself, first export your collection in rekordbox (*File → Export Collection in xml format*), then tick **Keep hot cues… I already set in rekordbox** in CueForge's export dialog and pick that file. CueForge puts your cues and loops back exactly and only fills your empty pads. When you re-export later, CueForge recognises its own earlier cues and updates them.
+
+CueForge only writes what it owns: grid/BPM, cues, and optionally key, energy-in-comments and a star rating. Play counts, ratings, dates and the rest of your rekordbox metadata are left alone. It also compensates for the encoder delay in M4A/AAC files, which rekordbox ignores (about 23–48 ms depending on the encoder), so cues land exactly on the beat.
 
 ### Editing
 
@@ -74,10 +79,10 @@ cueforge-cli info "D:\Music\tech house"
 |---|---|
 | Decoding | FFmpeg (PyAV), mono 22.05 kHz |
 | Beats and downbeats | [Beat This!](https://github.com/CPJKU/beat_this) (Foscarin, Schlüter & Widmer, ISMIR 2024), run through ONNX Runtime with no PyTorch needed |
-| Grid | Tempo from autocorrelation and a comb filter, then a robust least-squares fit of every detected beat. The bar phase comes from the downbeat activations. A drift check switches to a dynamic-programming variable grid when needed. |
+| Grid | Tempo from autocorrelation and a comb filter, then a robust least-squares fit of every detected beat. The bar phase comes from the downbeat activations. A drift check switches to a dynamic-programming variable grid when needed. On the test set, BPM matched rekordbox on 113 of 125 tracks, and grid placement matched within a median of 0.6 ms. |
 | Sections | Per-bar sub-bass and full-band energy, smoothed, with short fills ignored and boundaries snapped to the phrase |
 | Cues | Intro / Drop *n* / Break *n* / Outro at section starts. Pads are assigned in time order, with intro, drops and outro prioritised when there are more than 8. |
-| Key | Chroma from a high-resolution STFT, matched against major/minor key profiles |
+| Key | Chroma from a 16k-point STFT, matched against electronic-music key profiles with a mild minor prior. On a 125-track tech house test it agrees with rekordbox's key on 62% of tracks exactly and on 80% within one Camelot step. Key export is off by default so rekordbox's own key isn't replaced. |
 | Energy | Loudness, low-end weight, brightness, percussive density and tempo of the main sections |
 
 Analysis results and your edits are stored in your user data folder (`%LOCALAPPDATA%\CueForge` on Windows), not next to your music.

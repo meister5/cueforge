@@ -37,7 +37,7 @@ def test_windows_location():
 
 def test_export_structure(tmp_path):
     t = make_track(tmp_path)
-    out = export([t], tmp_path / "x.xml", ExportOptions(playlist_name="tech house"))
+    out = export([t], tmp_path / "x.xml", ExportOptions(playlist_name="tech house", write_key=True))
     root = ET.parse(out).getroot()
     assert root.tag == "DJ_PLAYLISTS"
     tr = root.find("COLLECTION/TRACK")
@@ -65,8 +65,11 @@ def test_export_options(tmp_path):
     out = export([t], tmp_path / "x.xml", ExportOptions(memory_cues=False, write_key=False, energy_to_comments=False,
                                                         energy_to_rating=True))
     tr = ET.parse(out).getroot().find("COLLECTION/TRACK")
-    assert tr.get("Tonality") == "" and tr.get("Comments") == ""
+    assert tr.get("Tonality") is None and tr.get("Comments") is None
     assert tr.get("Rating") in ("153", "204")
+    # fields rekordbox would overwrite are never sent
+    for k in ("PlayCount", "DateAdded", "Remixer", "Label", "Grouping"):
+        assert tr.get(k) is None
     assert all(m.get("Num") != "-1" for m in tr.findall("POSITION_MARK"))
 
 
@@ -106,3 +109,69 @@ def test_variable_grid_export(tmp_path):
     tempos = ET.parse(out).getroot().findall("COLLECTION/TRACK/TEMPO")
     assert len(tempos) == 15
     assert float(tempos[0].get("Inizio")) == pytest.approx(beats[1], abs=1e-3)
+
+
+def test_default_export_leaves_dj_fields_alone(tmp_path):
+    t = make_track(tmp_path)
+    tr = ET.parse(export([t], tmp_path / "x.xml")).getroot().find("COLLECTION/TRACK")
+    assert tr.get("Tonality") is None and tr.get("Rating") is None and tr.get("PlayCount") is None
+
+
+def _rb_collection(tmp_path, track, marks, comment=""):
+    from cueforge.rekordbox_xml import path_to_location
+    rb = tmp_path / "rb.xml"
+    m = "".join(f'<POSITION_MARK {" ".join(f"{k}=\"{v}\"" for k, v in mk.items())}/>' for mk in marks)
+    rb.write_text(f'<?xml version="1.0"?><DJ_PLAYLISTS Version="1.0.0"><PRODUCT Name="rekordbox"/>'
+                  f'<COLLECTION Entries="1"><TRACK TrackID="9" Comments="{comment}" Location="{path_to_location(track.path)}">{m}</TRACK>'
+                  f'</COLLECTION></DJ_PLAYLISTS>', encoding="utf-8")
+    return rb
+
+
+def test_protect_existing_rekordbox_cues(tmp_path):
+    from cueforge.rekordbox_xml import read_rekordbox_collection
+    t = make_track(tmp_path)  # ours: A Intro, B Drop 1, memory at 30.0
+    rb = _rb_collection(tmp_path, t, [
+        {"Name": "my drop", "Type": "0", "Start": "7.700", "Num": "1", "Red": "1", "Green": "2", "Blue": "3"},
+        {"Name": "", "Type": "4", "Start": "60.000", "End": "62.000", "Num": "-1"},
+        {"Name": "", "Type": "0", "Start": "30.010", "Num": "-1"},
+    ], comment="banger")
+    ex = read_rekordbox_collection(rb)
+    out = export([t], tmp_path / "x.xml", ExportOptions(existing=ex))
+    tr = ET.parse(out).getroot().find("COLLECTION/TRACK")
+    marks = tr.findall("POSITION_MARK")
+    hot = {m.get("Num"): m for m in marks if m.get("Num") != "-1"}
+    assert hot["1"].get("Name") == "my drop" and hot["1"].get("Start") == "7.700"   # DJ's pad B kept exactly
+    assert hot["0"].get("Name") == "Intro"                                          # our A still added
+    assert hot["2"].get("Name") == "Drop 1"                                         # our B moved to free pad C
+    assert any(m.get("Type") == "4" and m.get("End") == "62.000" for m in marks)    # loop kept
+    mem_starts = [m.get("Start") for m in marks if m.get("Num") == "-1" and m.get("Type") == "0"]
+    assert "30.010" in mem_starts and "30.000" not in mem_starts                    # no near-duplicate memory cue
+    assert tr.get("Comments") == "banger [Energy 7 | 8A]"
+
+
+def test_comment_tag_not_duplicated():
+    from cueforge.rekordbox_xml import _comment, ExportOptions as EO
+    class T:
+        energy = 7
+        camelot = "8A"
+    assert _comment(T, EO(), "banger [Energy 5 | 3A]") == "banger [Energy 7 | 8A]"
+    assert _comment(T, EO(), "Energy 6 | 7B") == "Energy 7 | 8A"
+
+
+def test_reexport_updates_our_own_cues(tmp_path):
+    """Cues CueForge exported earlier (now inside rekordbox) are replaced on re-export; the DJ's are kept."""
+    from cueforge.rekordbox_xml import read_rekordbox_collection
+    t = make_track(tmp_path)
+    out = tmp_path / "cf.xml"
+    export([t], out, ExportOptions())
+    first = ET.parse(out).getroot().find("COLLECTION/TRACK")
+    rb_marks = [dict(m.attrib) for m in first.findall("POSITION_MARK")]
+    rb_marks.append({"Name": "mine", "Type": "0", "Start": "100.000", "Num": "7", "Red": "0", "Green": "0", "Blue": "0"})
+    rb = _rb_collection(tmp_path, t, rb_marks)
+    t.cues[1].time = 9.0          # user moved Drop 1 in CueForge
+    export([t], out, ExportOptions(existing=read_rekordbox_collection(rb)), merge=True)
+    tr = ET.parse(out).getroot().find("COLLECTION/TRACK")
+    hot = {m.get("Num"): m for m in tr.findall("POSITION_MARK") if m.get("Num") != "-1"}
+    assert hot["1"].get("Start") == "9.000" and hot["1"].get("Name") == "Drop 1"
+    assert hot["7"].get("Name") == "mine"
+    assert len([m for m in tr.findall("POSITION_MARK") if m.get("Num") == "1"]) == 1

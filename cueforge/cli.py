@@ -10,7 +10,7 @@ from pathlib import Path
 from . import __version__, beatmodel
 from .audio import scan_folder
 from .library import Track, analyze
-from .rekordbox_xml import ExportOptions, export
+from .rekordbox_xml import ExportOptions, export, read_rekordbox_collection
 
 
 def _ensure_model() -> None:
@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--jobs", type=int, default=2)
     a.add_argument("--export", metavar="XML", help="write a rekordbox XML when done")
     a.add_argument("--playlist", default=None)
+    a.add_argument("--keep-cues-from", metavar="RB_XML", help="collection XML exported from rekordbox: keep the cues already there")
     i = sub.add_parser("info", help="print analysis results for a folder")
     i.add_argument("folder")
     args = ap.parse_args(argv)
@@ -75,7 +76,8 @@ def main(argv: list[str] | None = None) -> int:
                       f"{' '.join(c.name for c in sorted(t.cues, key=lambda c: c.time))} | {t.path.name}", flush=True)
     print(f"done in {time.time() - t0:.0f}s", flush=True)
     if args.export:
-        opts = ExportOptions(playlist_name=args.playlist or Path(args.folder).name)
+        existing = read_rekordbox_collection(args.keep_cues_from) if args.keep_cues_from else None
+        opts = ExportOptions(playlist_name=args.playlist or f"{Path(args.folder).name} (CueForge)", existing=existing)
         out = export(tracks, args.export, opts)
         print(f"wrote {out}")
     return 0

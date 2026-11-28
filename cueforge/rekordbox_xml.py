@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import os
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,10 +20,11 @@ class ExportOptions:
     hot_cues: bool = True
     memory_cues: bool = True
     beat_grid: bool = True
-    write_key: bool = True
+    write_key: bool = False
     energy_to_comments: bool = True
     energy_to_rating: bool = False
     decoder_compensation: bool = True   # shift M4A/AAC times by the encoder delay rekordbox doesn't trim
+    existing: "dict | None" = None      # from read_rekordbox_collection(): cues already in rekordbox to keep
 
 
 def path_to_location(path: Path) -> str:
@@ -50,6 +52,32 @@ def energy_to_rating(energy: int) -> int:
     return stars * 51
 
 
+def _norm(path: Path | str) -> str:
+    return str(Path(path)).replace("\\", "/").lower()
+
+
+def read_rekordbox_collection(path: str | Path) -> dict[str, dict]:
+    """Read a collection XML exported from rekordbox (File > Export Collection in xml format).
+
+    Returns {normalised file path: {"marks": [POSITION_MARK attribute dicts], "key": Tonality}} for tracks
+    that already have hot cues, memory cues or loops — CueForge keeps these when exporting."""
+    root = ET.parse(path).getroot()
+    if root.tag != "DJ_PLAYLISTS":
+        raise ValueError("Not a rekordbox XML file")
+    out: dict[str, dict] = {}
+    coll = root.find("COLLECTION")
+    if coll is None:
+        return out
+    for tr in coll.findall("TRACK"):
+        loc = tr.get("Location")
+        if not loc:
+            continue
+        marks = [dict(m.attrib) for m in tr.findall("POSITION_MARK")]
+        out[_norm(location_to_path(loc))] = {"marks": marks, "key": tr.get("Tonality", ""),
+                                             "comment": tr.get("Comments", "")}
+    return out
+
+
 def _rgb(hexcolor: str) -> tuple[int, int, int]:
     h = hexcolor.lstrip("#")
     if len(h) != 6:
@@ -57,48 +85,69 @@ def _rgb(hexcolor: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-def _comment(track: Track, opts: ExportOptions) -> str:
-    parts = []
-    if opts.energy_to_comments and track.energy:
-        parts.append(f"Energy {track.energy}")
-        if track.camelot:
-            parts.append(track.camelot)
-    return " | ".join(parts)
+_TAG_RE = re.compile(r"\s*\[?Energy \d+(?: \| \d{1,2}[AB])?\]?\s*")
 
 
-def build_tree(tracks: list[Track], opts: ExportOptions) -> ET.ElementTree:
+def _comment(track: Track, opts: ExportOptions, existing: str = "") -> str:
+    """Energy (+ Camelot key) tag, appended to the DJ's own comment if there is one."""
+    if not (opts.energy_to_comments and track.energy):
+        return ""
+    tag = f"Energy {track.energy}" + (f" | {track.camelot}" if track.camelot else "")
+    own = _TAG_RE.sub(" ", existing or "").strip()
+    return f"{own} [{tag}]" if own else tag
+
+
+def _previous_marks(path: Path) -> dict[str, list[dict]]:
+    """Marks CueForge wrote last time into its own XML (to recognise our cues inside rekordbox's collection)."""
+    try:
+        root = ET.parse(path).getroot()
+        prod = root.find("PRODUCT")
+        if prod is None or prod.get("Name") != "CueForge":
+            return {}
+        return {_norm(location_to_path(t.get("Location"))): [dict(m.attrib) for m in t.findall("POSITION_MARK")]
+                for t in root.iter("TRACK") if t.get("Location")}
+    except Exception:
+        return {}
+
+
+def _same_mark(a: dict, b: dict) -> bool:
+    try:
+        return (a.get("Num", "-1") == b.get("Num", "-1") and a.get("Name", "") == b.get("Name", "")
+                and abs(float(a.get("Start", 0)) - float(b.get("Start", 0))) < 0.003)
+    except ValueError:
+        return False
+
+
+def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, list[dict]] | None = None) -> ET.ElementTree:
     root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
     ET.SubElement(root, "PRODUCT", Name="CueForge", Version=__version__, Company="CueForge")
     coll = ET.SubElement(root, "COLLECTION", Entries=str(len(tracks)))
-    today = _dt.date.today().isoformat()
     for i, t in enumerate(tracks, start=1):
         attrs = {
             "TrackID": str(i),
             "Name": t.title,
             "Artist": t.artist,
-            "Composer": "",
-            "Album": t.tags.album,
-            "Grouping": "",
-            "Genre": t.tags.genre,
             "Kind": KIND.get(t.path.suffix.lower(), "MP3 File"),
             "Size": str(t.size),
             "TotalTime": str(int(round(t.duration))),
-            "DiscNumber": "0",
-            "TrackNumber": "0",
-            "Year": t.tags.year or "0",
             "AverageBpm": f"{t.bpm:.2f}" if t.grid else "0.00",
-            "DateAdded": today,
             "BitRate": str(t.tags.bitrate or 0),
             "SampleRate": str(t.tags.samplerate or 44100),
-            "Comments": _comment(t, opts),
-            "PlayCount": "0",
-            "Rating": str(energy_to_rating(t.energy)) if opts.energy_to_rating else "0",
             "Location": path_to_location(t.path),
-            "Remixer": "",
-            "Tonality": t.key if (opts.write_key and t.key) else "",
-            "Label": "",
-            "Mix": "",
         }
+        # Only fields CueForge owns are written: rekordbox overwrites whatever an import contains,
+        # so empty/default values (play count, rating, date added…) would wipe the DJ's data.
+        for k, v in (("Album", t.tags.album), ("Genre", t.tags.genre), ("Year", t.tags.year)):
+            if v:
+                attrs[k] = v
+        prev = (opts.existing or {}).get(_norm(t.path), {}) if opts.existing else {}
+        com = _comment(t, opts, prev.get("comment", ""))
+        if com:
+            attrs["Comments"] = com
+        if opts.write_key and t.key:
+            attrs["Tonality"] = t.key
+        if opts.energy_to_rating and t.energy:
+            attrs["Rating"] = str(energy_to_rating(t.energy))
         el = ET.SubElement(coll, "TRACK", attrs)
         off = rekordbox_time_offset(t.path) if opts.decoder_compensation else 0.0
         g = t.grid
@@ -113,17 +162,35 @@ def build_tree(tracks: list[Track], opts: ExportOptions) -> ET.ElementTree:
             else:
                 ET.SubElement(el, "TEMPO", Inizio=f"{g.anchor + off:.3f}", Bpm=f"{g.bpm:.2f}", Metro="4/4", Battito="1")
         cues = sorted(t.cues, key=lambda c: c.time)
+        keep = (opts.existing or {}).get(_norm(t.path), {}).get("marks", []) if opts.existing else []
+        mine_before = (previous or {}).get(_norm(t.path), [])
+        keep = [m for m in keep if not any(_same_mark(m, p) for p in mine_before)]  # our old cues get replaced
+        kept_slots = {int(m.get("Num", "-1")) for m in keep if m.get("Num", "-1") not in ("-1", "")}
+        kept_mem = [float(m.get("Start", 0)) for m in keep if m.get("Num", "-1") == "-1"]
+        for m in keep:  # the DJ's own cues/loops go back exactly as they were
+            ET.SubElement(el, "POSITION_MARK", m)
         if opts.memory_cues:
             for c in cues:
+                st = c.time + off
+                if any(abs(st - k) < 0.05 for k in kept_mem):
+                    continue
                 r, gg, b = _rgb(c.color)
-                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num="-1",
+                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{st:.3f}", Num="-1",
                               Red=str(r), Green=str(gg), Blue=str(b))
         if opts.hot_cues:
-            for c in cues:
-                if 0 <= c.slot <= 7:
-                    r, gg, b = _rgb(c.color)
-                    ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(c.slot),
-                                  Red=str(r), Green=str(gg), Blue=str(b))
+            free = [i for i in range(8) if i not in kept_slots]
+            for c in sorted((c for c in cues if 0 <= c.slot <= 7), key=lambda c: c.slot):
+                if c.slot in kept_slots:
+                    if not free:
+                        continue
+                    slot = free.pop(0)
+                else:
+                    slot = c.slot
+                    if slot in free:
+                        free.remove(slot)
+                r, gg, b = _rgb(c.color)
+                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(slot),
+                              Red=str(r), Green=str(gg), Blue=str(b))
     pls = ET.SubElement(root, "PLAYLISTS")
     rootnode = ET.SubElement(pls, "NODE", Type="0", Name="ROOT", Count="1")
     pl = ET.SubElement(rootnode, "NODE", Name=opts.playlist_name or "CueForge", Type="1", KeyType="0", Entries=str(len(tracks)))
@@ -194,7 +261,8 @@ def export(tracks: list[Track], out_path: str | Path, opts: ExportOptions | None
     tracks = [t for t in tracks if t.analyzed]
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    tree = build_tree(tracks, opts)
+    previous = _previous_marks(out) if out.exists() else {}
+    tree = build_tree(tracks, opts, previous)
     if merge and out.exists():
         try:
             tree = _merge(tree, out, opts.playlist_name)

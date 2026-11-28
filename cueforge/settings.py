@@ -33,7 +33,9 @@ class AppSettings:
     export_hot_cues: bool = True
     export_memory_cues: bool = True
     export_beat_grid: bool = True
-    export_key: bool = True
+    export_key: bool = False
+    protect_existing: bool = True
+    rekordbox_collection_xml: str = ""
     export_energy_comments: bool = True
     export_energy_rating: bool = False
     volume: float = 0.8
@@ -49,8 +51,8 @@ class AppSettings:
         return CueSettings(cue_types=types, include_build=self.include_build, number_repeats=self.number_repeats,
                            min_section_bars=max(2, int(self.min_section_bars)))
 
-    def export_options(self, playlist_name: str) -> ExportOptions:
-        return ExportOptions(playlist_name=playlist_name, hot_cues=self.export_hot_cues,
+    def export_options(self, playlist_name: str, existing: dict | None = None) -> ExportOptions:
+        return ExportOptions(playlist_name=playlist_name, existing=existing, hot_cues=self.export_hot_cues,
                              memory_cues=self.export_memory_cues, beat_grid=self.export_beat_grid,
                              write_key=self.export_key, energy_to_comments=self.export_energy_comments,
                              energy_to_rating=self.export_energy_rating)

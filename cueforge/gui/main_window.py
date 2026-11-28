@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
 
 from .. import APP_NAME, __version__, beatmodel
 from ..library import Track
-from ..rekordbox_xml import NotCueForgeXML, export
+from ..rekordbox_xml import NotCueForgeXML, export, read_rekordbox_collection
 from ..settings import AppSettings
 from . import theme
 from .dialogs import AboutDialog, ExportDialog, ExportDoneDialog, SettingsDialog
@@ -459,7 +459,7 @@ class MainWindow(QMainWindow):
         analyzed = [t for t in tracks if t.analyzed and not self.analysis.is_queued(t)]
         reviewed = [t for t in analyzed if t.reviewed]
         selected = [t for t in self.selected_tracks() if t.analyzed and not self.analysis.is_queued(t)]
-        playlist = Path(self.folder).name if self.folder else "CueForge"
+        playlist = f"{Path(self.folder).name} (CueForge)" if self.folder else "CueForge"
         dlg = ExportDialog(self.settings, playlist, len(analyzed), len(reviewed), len(selected), self)
         if not dlg.exec():
             return
@@ -469,8 +469,15 @@ class MainWindow(QMainWindow):
             return
         name = dlg.playlist.text().strip() or playlist
         path = self.settings.export_path
+        existing = None
+        if self.settings.protect_existing:
+            try:
+                existing = read_rekordbox_collection(self.settings.rekordbox_collection_xml)
+            except Exception as e:
+                QMessageBox.warning(self, APP_NAME, f"Couldn't read the rekordbox collection XML:\n{e}")
+                return
         try:
-            export(chosen, path, self.settings.export_options(name), merge=self.settings.export_merge)
+            export(chosen, path, self.settings.export_options(name, existing), merge=self.settings.export_merge)
         except NotCueForgeXML:
             QMessageBox.warning(self, APP_NAME, f"{path}\nwasn't written by CueForge, so it won't be overwritten.\n"
                                 "Pick a different file name (or untick 'Keep playlists already in this file').")
@@ -479,7 +486,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Export failed:\n{e}")
             return
         self.settings.save()
-        ExportDoneDialog(path, name, len(chosen), self).exec()
+        ExportDoneDialog(path, name, len(chosen), self.settings.rekordbox_collection_xml if existing is not None else "", self).exec()
 
     def settings_dialog(self):
         if SettingsDialog(self.settings, self).exec():
