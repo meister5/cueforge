@@ -160,3 +160,33 @@ def test_place_loops_avoids_fade_and_vocals(tmp_path):
     # not in the fade (0-8 s), not over the vocal (8-12 s): first clean 4 bars start at 12 s
     assert lp.time == 12.0 and abs(lp.length - 8.0) < 1e-6
     assert olp.time == 200.0                       # outro start is clean
+
+
+def test_loop_prefers_repeating_groove_over_build(tmp_path):
+    from cueforge.features import WAVE_FPS
+    from cueforge.grid import Grid
+    from cueforge.library import Track, place_loops
+    p = tmp_path / "a.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 120.0, Grid(bpm=120.0, anchor=0.0), True    # beat 0.5 s, bar 2 s
+    n = int(120 * WAVE_FPS)
+    tt = np.arange(n) / WAVE_FPS
+    ph = (tt % 0.5) / 0.5
+    st = np.zeros((n, 4), np.float32)
+    st[:, 0] = 1.0 * np.exp(-ph * 8)              # kick on every beat
+    st[:, 2] = 0.3 * ((tt % 1.0) > 0.5)           # hat pattern
+    st[:, 1] = 0.2
+    build = (tt >= 16) & (tt < 24)                # bars 9-12: riser into the drop at 24 s
+    st[build, 3] = 0.05 + 2.0 * (tt[build] - 16) / 8
+    st[build, 0] *= np.clip(1 - (tt[build] - 16) / 6, 0, 1)
+    st += 1e-3
+    t._struct = st
+    t._wave = np.full((n, 3), 150, np.uint8)
+    t.cues = [Cue(8.0, "Mix In", "#0f0", "mixin", 0), Cue(24.0, "Drop", "#f00", "drop", 1),
+              Cue(90.0, "Mix Out", "#ff0", "mixout", 2), Cue(106.0, "Out", "#f80", "out", 3),
+              Cue(16.0, "Loop", "#0ff", "loop", 4, length=8.0)]
+    place_loops(t)
+    lp = t.cues[4]
+    assert lp.end <= 16.0 + 1e-6, f"loop {lp.time}-{lp.end} runs into the build"
+    assert 8.0 - 1e-6 <= lp.time    # and it's in the mix-in window (bars 5-8 repeat as well as bars 1-4)
