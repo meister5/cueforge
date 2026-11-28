@@ -412,8 +412,8 @@ SHORTCUTS = [
 class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("About CueForge")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("Help & about CueForge")
+        self.setMinimumSize(600, 640)
         lay = QVBoxLayout(self)
         t = QLabel(f"<span style='font-size:16pt;font-weight:700'>CueForge</span> &nbsp; v{__version__}")
         lay.addWidget(t)
