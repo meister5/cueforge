@@ -193,3 +193,19 @@ def test_protected_pads_never_double_booked(tmp_path):
     ours = [names[k] for k in ("2", "3", "4", "6", "7")]
     assert ours == sorted(ours, key=lambda n: int(n[1:]))      # ours keep time order
     assert "c0" in ours                                         # intro kept by priority
+
+
+def test_dj_cues_survive_repeated_protected_exports(tmp_path):
+    """Kept DJ cues are written into our XML too; a later export must still treat them as the DJ's."""
+    from cueforge.rekordbox_xml import read_rekordbox_collection
+    t = make_track(tmp_path)
+    out = tmp_path / "cf.xml"
+    dj = {"Name": "", "Type": "0", "Start": "5.661", "Num": "0", "Red": "255", "Green": "55", "Blue": "111"}
+    rb = _rb_collection(tmp_path, t, [dj])
+    for _ in range(3):
+        export([t], out, ExportOptions(existing=read_rekordbox_collection(rb)), merge=True)
+        tr = ET.parse(out).getroot().find("COLLECTION/TRACK")
+        hot = {m.get("Num"): m for m in tr.findall("POSITION_MARK") if m.get("Num") != "-1"}
+        assert hot["0"].get("Start") == "5.661" and hot["0"].get("Name") == ""
+        # simulate rekordbox after import: it now holds the DJ cue + our cues
+        rb = _rb_collection(tmp_path, t, [dict(m.attrib) for m in tr.findall("POSITION_MARK")])

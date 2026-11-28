@@ -97,17 +97,32 @@ def _comment(track: Track, opts: ExportOptions, existing: str = "") -> str:
     return f"{own} [{tag}]" if own else tag
 
 
+def _ledger_path(xml_path: Path) -> Path:
+    """Where we remember which cues CueForge itself wrote into a given export (never the DJ's own)."""
+    import hashlib
+
+    from .paths import data_dir
+    key = hashlib.sha1(str(Path(xml_path).resolve()).lower().encode("utf-8")).hexdigest()[:16]
+    d = data_dir() / "exports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{key}.json"
+
+
 def _previous_marks(path: Path) -> dict[str, list[dict]]:
-    """Marks CueForge wrote last time into its own XML (to recognise our cues inside rekordbox's collection)."""
+    import json
     try:
-        root = ET.parse(path).getroot()
-        prod = root.find("PRODUCT")
-        if prod is None or prod.get("Name") != "CueForge":
-            return {}
-        return {_norm(location_to_path(t.get("Location"))): [dict(m.attrib) for m in t.findall("POSITION_MARK")]
-                for t in root.iter("TRACK") if t.get("Location")}
+        return json.loads(_ledger_path(path).read_text(encoding="utf-8"))
     except Exception:
         return {}
+
+
+def _save_ledger(path: Path, written: dict[str, list[dict]]) -> None:
+    import json
+    led = _previous_marks(path)
+    led.update(written)
+    tmp = _ledger_path(path).with_suffix(".tmp")
+    tmp.write_text(json.dumps(led), encoding="utf-8")
+    os.replace(tmp, _ledger_path(path))
 
 
 def _same_mark(a: dict, b: dict) -> bool:
@@ -118,7 +133,8 @@ def _same_mark(a: dict, b: dict) -> bool:
         return False
 
 
-def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, list[dict]] | None = None) -> ET.ElementTree:
+def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, list[dict]] | None = None,
+               written: dict[str, list[dict]] | None = None) -> ET.ElementTree:
     root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
     ET.SubElement(root, "PRODUCT", Name="CueForge", Version=__version__, Company="CueForge")
     coll = ET.SubElement(root, "COLLECTION", Entries=str(len(tracks)))
@@ -169,14 +185,15 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
         kept_mem = [float(m.get("Start", 0)) for m in keep if m.get("Num", "-1") == "-1"]
         for m in keep:  # the DJ's own cues/loops go back exactly as they were
             ET.SubElement(el, "POSITION_MARK", m)
+        mine: list[dict] = []
         if opts.memory_cues:
             for c in cues:
                 st = c.time + off
                 if any(abs(st - k) < 0.05 for k in kept_mem):
                     continue
                 r, gg, b = _rgb(c.color)
-                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{st:.3f}", Num="-1",
-                              Red=str(r), Green=str(gg), Blue=str(b))
+                mine.append(dict(Name=c.name, Type="0", Start=f"{st:.3f}", Num="-1", Red=str(r), Green=str(gg), Blue=str(b)))
+                ET.SubElement(el, "POSITION_MARK", mine[-1])
         if opts.hot_cues:
             ours = [c for c in cues if 0 <= c.slot <= 7]
             if kept_slots:
@@ -189,8 +206,11 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
                 placed = [(c.slot, c) for c in ours]
             for slot, c in sorted(placed, key=lambda x: x[0]):
                 r, gg, b = _rgb(c.color)
-                ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(slot),
-                              Red=str(r), Green=str(gg), Blue=str(b))
+                mine.append(dict(Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(slot),
+                                 Red=str(r), Green=str(gg), Blue=str(b)))
+                ET.SubElement(el, "POSITION_MARK", mine[-1])
+        if written is not None:
+            written[_norm(t.path)] = mine
     pls = ET.SubElement(root, "PLAYLISTS")
     rootnode = ET.SubElement(pls, "NODE", Type="0", Name="ROOT", Count="1")
     pl = ET.SubElement(rootnode, "NODE", Name=opts.playlist_name or "CueForge", Type="1", KeyType="0", Entries=str(len(tracks)))
@@ -261,8 +281,9 @@ def export(tracks: list[Track], out_path: str | Path, opts: ExportOptions | None
     tracks = [t for t in tracks if t.analyzed]
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    previous = _previous_marks(out) if out.exists() else {}
-    tree = build_tree(tracks, opts, previous)
+    previous = _previous_marks(out)
+    written: dict[str, list[dict]] = {}
+    tree = build_tree(tracks, opts, previous, written)
     if merge and out.exists():
         try:
             tree = _merge(tree, out, opts.playlist_name)
@@ -273,6 +294,7 @@ def export(tracks: list[Track], out_path: str | Path, opts: ExportOptions | None
     tmp = out.with_name(out.name + ".tmp")
     tree.write(tmp, encoding="UTF-8", xml_declaration=True)
     os.replace(tmp, out)
+    _save_ledger(out, written)
     return out
 
 
