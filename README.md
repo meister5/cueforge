@@ -22,6 +22,8 @@ CueForge listens to a folder of tracks and works out:
 - **Standard**: a hot cue on every section: Intro, Verse, Chorus, Drop, Break, Outro.
 - **Phrasing**, the "8 bars before" mixing method: **A Mix In** sits 8 bars before **B**, the first chorus or drop (where the track should be fully in). **C Mix Out** sits 8 bars before **D Out**, where the outro starts and the track should be fully out. **E** and **F** are 4-bar loops on the intro and the out point, to stretch a blend. **G–H** are the next choruses or drops. Every section is still marked with a memory cue. The 8 bars and the loop length can be changed in Settings.
 
+**Vocals**: CueForge reads rekordbox's vocal detection and draws it as a blue line along the waveform, like rekordbox does. In the Phrasing style, the Mix In and Mix Out cues are labelled **Vox** or **Inst** depending on whether that 8-bar mixing window has vocals. The *Vocals in/out* column and the rekordbox comment tag (`Energy 7 | 8A | In Inst / Out Vox`) show the same thing, so you can pair a track that ends on vocals with one that comes in instrumental. This needs the track to be analysed by rekordbox with vocal detection.
+
 Any cue can be turned into a loop (right-click → Loop), and loops are exported to rekordbox as real hot loops.
 
 Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
