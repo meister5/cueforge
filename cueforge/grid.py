@@ -264,19 +264,27 @@ def _estimate_grid(beat_logit: np.ndarray, down_logit: np.ndarray, bpm_min: floa
 
 def grid_from_rekordbox(beat_times: list[float], beat_numbers: list[int], bpms: list[float], offset: float) -> Grid:
     """rekordbox's beat grid (rekordbox timeline) as a CueForge Grid (FFmpeg timeline = rekordbox - offset)."""
-    times = [t - offset for t in beat_times]
+    times = np.asarray(beat_times, float) - offset
     first_down = next((i for i, n in enumerate(beat_numbers) if n == 1), 0)
-    if len(set(round(b, 2) for b in bpms)) <= 1:
-        bpm = round(float(bpms[0]), 2)
+    # Constant only if rekordbox's beats really are evenly spaced (its grid can have tempo changes even when
+    # the stored BPM values look identical). Otherwise keep rekordbox's exact beat list.
+    if len(times) > 2:
+        idx = np.arange(len(times))
+        sl, ic = np.polyfit(idx, times, 1)
+        resid = float(np.abs(times - (ic + sl * idx)).max())
+    else:
+        resid = 1.0
+    if resid < 0.0015:
+        bpm = round(60.0 / sl, 2)
+        if abs(bpm - round(float(bpms[0]), 2)) < 0.02:
+            bpm = round(float(bpms[0]), 2)
         bar = 240.0 / bpm
-        a = times[first_down]
+        a = float(times[first_down])
         return Grid(bpm=bpm, anchor=float(a - np.floor(a / bar + 1e-9) * bar), confidence=1.0)
-    drop = 0
-    while drop < len(times) and times[drop] < 0:
-        drop += 1
-    times = times[drop:]
+    drop = int(np.searchsorted(times, 0.0))
+    t2 = times[drop:]
     nums = beat_numbers[drop:]
     ph = next((i for i, n in enumerate(nums) if n == 1), 0)
-    avg = round(60.0 / float(np.median(np.diff(times))), 2) if len(times) > 1 else round(float(bpms[0]), 2)
-    return Grid(bpm=avg, anchor=float(times[ph]), variable=True, beats=[float(t) for t in times], downbeat_phase=ph,
+    med = round(60.0 / float(np.median(np.diff(t2))), 2) if len(t2) > 1 else round(float(bpms[0]), 2)
+    return Grid(bpm=med, anchor=float(t2[ph]), variable=True, beats=[float(x) for x in t2], downbeat_phase=ph,
                 confidence=1.0)

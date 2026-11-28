@@ -26,7 +26,7 @@ def test_constant_grid_exact_with_offset():
 
 
 def test_variable_grid():
-    t = np.cumsum(np.r_[0.1, np.full(199, 0.5)]) + np.linspace(0, 0.3, 200)
+    t = np.cumsum(np.r_[0.1, np.full(199, 0.5)]) + 0.2 * np.sin(np.linspace(0, 3, 200))
     nums = [((i + 1) % 4) + 1 for i in range(200)]   # first beat is beat 2
     g = grid_from_rekordbox(list(t), nums, list(60 / np.r_[np.diff(t), 0.5]), offset=0.0)
     assert g.variable and g.beats[g.downbeat_phase] == pytest.approx(t[3])
@@ -66,3 +66,19 @@ def test_export_keeps_rekordbox_grid(tmp_path):
     t.grid_edited = True
     tr = ET.parse(export([t], tmp_path / "y.xml")).getroot().find("COLLECTION/TRACK")
     assert tr.find("TEMPO") is not None          # edited in CueForge -> exported
+
+
+def test_uneven_rekordbox_grid_kept_exactly():
+    # rekordbox says 120 BPM everywhere but the beats drift (tempo change it smoothed over)
+    t = np.r_[np.arange(0, 100, 0.5), 100 + np.arange(0, 100, 0.48)]
+    nums = [(i % 4) + 1 for i in range(len(t))]
+    g = grid_from_rekordbox(list(t), nums, [120.0] * len(t), offset=0.0)
+    assert g.variable
+    assert np.abs(np.asarray(g.beats) - t).max() < 1e-9
+
+
+def test_intro_falls_on_first_phrase():
+    times = [i * 0.5 for i in range(300)]
+    _, cues = cues_from_phrases([(9, "Verse 1"), (41, "Chorus"), (105, "Outro")], "mid", times, 0, 150.0)
+    assert cues[0].name == "Verse" or cues[0].time == pytest.approx(times[8])
+    assert all(any(abs(c.time - times[b - 1]) < 1e-6 for b in (9, 41, 105)) for c in cues)

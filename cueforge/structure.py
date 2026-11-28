@@ -246,8 +246,11 @@ def cues_from_phrases(phrases: list[tuple[int, str]], mood: str, beat_times: lis
         t = beat_times[idx]
         if 0 <= t < duration:
             events.append((t, kind))
-    if not any(k == "intro" for _, k in events) and n:
-        events.insert(0, (max(0.0, beat_times[first_down_idx]), "intro"))
+    if not any(k == "intro" for _, k in events) and n and runs:
+        # no Intro phrase: the track's first phrase is where it "starts" for mixing
+        first_t = beat_times[min(max(runs[0][0] - 1, 0), n - 1)]
+        if not any(abs(t - first_t) < 1e-3 for t, _ in events):
+            events.insert(0, (max(0.0, first_t), "intro"))
     totals: dict[str, int] = {}
     for _, k in events:
         totals[k] = totals.get(k, 0) + 1

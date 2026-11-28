@@ -60,7 +60,8 @@ class RekordboxLibrary:
     def __init__(self):
         import warnings
         warnings.filterwarnings("ignore", module="pyrekordbox")
-        logging.getLogger("pyrekordbox").setLevel(logging.ERROR)
+        for name in ("pyrekordbox", "pyrekordbox.masterdb", "pyrekordbox.masterdb.database", "pyrekordbox.config"):
+            logging.getLogger(name).setLevel(logging.ERROR)
         try:
             from pyrekordbox.masterdb import MasterDatabase as DB
         except ImportError:  # older pyrekordbox
