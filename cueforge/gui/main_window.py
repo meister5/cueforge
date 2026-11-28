@@ -18,7 +18,8 @@ from . import theme
 from .dialogs import AboutDialog, ExportDialog, ExportDoneDialog, SettingsDialog
 from .editor import TrackEditor
 from .player import Player
-from .track_model import C_ARTIST, C_BPM, C_CUES, C_ENERGY, C_ICON, C_KEY, C_STATUS, C_TIME, C_TITLE, TrackFilter, TrackModel
+from .track_model import (C_ARTIST, C_BPM, C_CUES, C_ENERGY, C_ICON, C_KEY, C_SOURCE, C_STATUS, C_TIME, C_TITLE,
+                          TrackFilter, TrackModel)
 from .workers import AnalysisManager, FolderLoader, ModelDownloader
 
 
@@ -64,7 +65,8 @@ class MainWindow(QMainWindow):
         hh.setHighlightSections(False)
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setSectionResizeMode(C_ARTIST, QHeaderView.Interactive)
-        for c, w in ((C_ICON, 26), (C_BPM, 70), (C_KEY, 82), (C_ENERGY, 62), (C_CUES, 50), (C_TIME, 58), (C_STATUS, 104)):
+        for c, w in ((C_ICON, 26), (C_BPM, 70), (C_KEY, 82), (C_ENERGY, 62), (C_CUES, 50), (C_TIME, 58), (C_SOURCE, 86),
+                     (C_STATUS, 104)):
             hh.setSectionResizeMode(c, QHeaderView.Fixed)
             self.table.setColumnWidth(c, w)
         self.table.setColumnWidth(C_ARTIST, 260)
@@ -118,6 +120,9 @@ class MainWindow(QMainWindow):
 
         # status bar
         sb = self.statusBar()
+        self.rb_label = QLabel("")
+        self.rb_label.setObjectName("muted")
+        sb.addPermanentWidget(self.rb_label)
         self.counts = QLabel("")
         self.counts.setObjectName("muted")
         sb.addPermanentWidget(self.counts)
@@ -262,6 +267,7 @@ class MainWindow(QMainWindow):
         self.loader.progress.connect(lambda i, n: self.statusBar().showMessage(f"Reading tags {i}/{n}…"))
         self.loader.loaded.connect(self._on_loaded)
         self.loader.failed.connect(lambda e: QMessageBox.warning(self, APP_NAME, f"Could not open folder:\n{e}"))
+        self.loader.rekordbox.connect(self._on_rekordbox_info)
         self.loader.start()
 
     def _on_loaded(self, tracks: list, folder: str):
@@ -285,8 +291,28 @@ class MainWindow(QMainWindow):
         if tracks:
             self.table.selectRow(0)
 
+    def _on_rekordbox_info(self, found: int, total: int, err: str):
+        self.rb_found = found
+        if not self.settings.use_rekordbox:
+            self.rb_label.setText("Analysis: CueForge")
+        elif found < 0:
+            self.rb_label.setText("rekordbox library not found — using CueForge analysis")
+            self.rb_label.setToolTip(err or "rekordbox isn't installed or its library couldn't be opened")
+        else:
+            self.rb_label.setText(f"rekordbox: {found}/{total} tracks found")
+            self.rb_label.setToolTip("Tracks in your rekordbox library get rekordbox's exact grid, BPM, key and phrase-based cues.\n"
+                                     "Others are analyzed by CueForge. Add the folder to rekordbox and let it analyze to switch them over.")
+
     # ------------------------------------------------------------------ analysis
-    def _ensure_model(self, then) -> None:
+    def _ensure_model(self, then, tracks=None) -> None:
+        if tracks is not None and self.settings.use_rekordbox:
+            try:
+                from .. import rbsource
+                if rbsource.available() and all(rbsource.has(t.path) for t in tracks):
+                    then()   # everything comes from rekordbox: no beat model needed
+                    return
+            except Exception:
+                pass
         if beatmodel.model_path() is not None:
             then()
             return
@@ -324,13 +350,13 @@ class MainWindow(QMainWindow):
                 self.model.status_override[id(t)] = "Queued"
             self.model.refresh_all()
             self.analysis.start(tracks, self.settings.cue_settings(), (self.settings.bpm_min, self.settings.bpm_max),
-                                self.settings.jobs)
+                                self.settings.jobs, self.settings.use_rekordbox)
             self.pbar.setVisible(True)
             self._update_actions()
             if self.editor.track in tracks:
                 self.editor.set_track(self.editor.track, locked=True)
 
-        self._ensure_model(go)
+        self._ensure_model(go, tracks)
 
     def analyze_new(self):
         todo = [t for t in self.model.tracks if not t.analyzed]
@@ -489,9 +515,13 @@ class MainWindow(QMainWindow):
         ExportDoneDialog(path, name, len(chosen), self.settings.rekordbox_collection_xml if existing is not None else "", self).exec()
 
     def settings_dialog(self):
+        before = self.settings.use_rekordbox
         if SettingsDialog(self.settings, self).exec():
             self.settings.save()
             self.statusBar().showMessage("Settings saved", 3000)
+            if before != self.settings.use_rekordbox and self.model.tracks:
+                QMessageBox.information(self, APP_NAME, "Analysis source changed. Use Analyze ▾ → Re-analyze to apply it "
+                                        "to tracks that are already analyzed.")
 
     # ------------------------------------------------------------------ keys
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:

@@ -28,6 +28,7 @@ class AppSettings:
     number_repeats: bool = True
     min_section_bars: int = 4
     snap_to_beat: bool = True
+    use_rekordbox: bool = True       # take grid/BPM/key/phrases from the local rekordbox library when available
     export_path: str = ""
     export_merge: bool = True
     export_hot_cues: bool = True

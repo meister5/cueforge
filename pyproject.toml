@@ -26,6 +26,7 @@ dependencies = [
     "mutagen>=1.47",
     "platformdirs>=4",
     "PySide6>=6.6",
+    "pyrekordbox>=0.4",
 ]
 
 [project.optional-dependencies]

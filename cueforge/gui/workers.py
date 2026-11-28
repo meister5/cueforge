@@ -17,6 +17,7 @@ class FolderLoader(QThread):
     progress = Signal(int, int)
     loaded = Signal(list, str)        # tracks, folder
     failed = Signal(str)
+    rekordbox = Signal(int, int, str) # tracks found in rekordbox, total, error
 
     def __init__(self, folder: str, recursive: bool, parent=None):
         super().__init__(parent)
@@ -42,6 +43,15 @@ class FolderLoader(QThread):
                 if i % 10 == 0:
                     self.progress.emit(i + 1, len(files))
             self.loaded.emit(tracks, self.folder)
+            try:
+                from .. import rbsource
+                if rbsource.available(refresh=True):
+                    found = sum(1 for t in tracks if rbsource.has(t.path))
+                    self.rekordbox.emit(found, len(tracks), "")
+                else:
+                    self.rekordbox.emit(-1, len(tracks), rbsource.last_error())
+            except Exception as e:
+                self.rekordbox.emit(-1, len(tracks), str(e))
         except Exception as e:
             self.failed.emit(str(e))
 
@@ -72,10 +82,10 @@ class _Bridge(QObject):
 
 class _Job(QRunnable):
     def __init__(self, track: Track, bridge: _Bridge, cancel_event: threading.Event, settings: CueSettings,
-                 bpm_range: tuple[float, float]):
+                 bpm_range: tuple[float, float], use_rekordbox: bool = True):
         super().__init__()
         self.track, self.bridge, self.cancel_event = track, bridge, cancel_event
-        self.settings, self.bpm_range = settings, bpm_range
+        self.settings, self.bpm_range, self.use_rekordbox = settings, bpm_range, use_rekordbox
         self.setAutoDelete(True)
 
     def run(self):
@@ -84,7 +94,8 @@ class _Job(QRunnable):
             return
         self.bridge.started.emit(self.track)
         try:
-            analyze(self.track, self.settings, self.bpm_range, cancelled=self.cancel_event.is_set)
+            analyze(self.track, self.settings, self.bpm_range, cancelled=self.cancel_event.is_set,
+                    use_rekordbox=self.use_rekordbox)
             self.bridge.finished.emit(self.track, "")
         except InterruptedError:
             self.bridge.finished.emit(self.track, "cancelled")
@@ -117,7 +128,8 @@ class AnalysisManager(QObject):
     def is_queued(self, track: Track) -> bool:
         return id(track) in self.running
 
-    def start(self, tracks: list[Track], settings: CueSettings, bpm_range: tuple[float, float], jobs: int) -> None:
+    def start(self, tracks: list[Track], settings: CueSettings, bpm_range: tuple[float, float], jobs: int,
+              use_rekordbox: bool = True) -> None:
         tracks = [t for t in tracks if id(t) not in self.running]
         if not tracks:
             return
@@ -130,7 +142,7 @@ class AnalysisManager(QObject):
         for t in tracks:
             t.error = ""
             self.running.add(id(t))
-            self.pool.start(_Job(t, self._bridge, self._cancel, settings, bpm_range))
+            self.pool.start(_Job(t, self._bridge, self._cancel, settings, bpm_range, use_rekordbox))
         self.progress.emit(self._done, self._total)
 
     def cancel(self) -> None:

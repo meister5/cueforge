@@ -15,11 +15,12 @@ import numpy as np
 from . import beatmodel
 from .audio import Tags, decode_mono, read_tags
 from .features import band_frames, camelot, detect_key, energy_rating, key_name, parse_key, WAVE_FPS
-from .grid import Grid, estimate_grid
+from .grid import Grid, estimate_grid, grid_from_rekordbox
 from .paths import cache_dir
-from .structure import Cue, CueSettings, Segment, assign_slots, bar_features, find_segments, generate_cues
+from .structure import (Cue, CueSettings, Segment, assign_slots, bar_features, cues_from_phrases, find_segments,
+                        generate_cues)
 
-ANALYSIS_VERSION = 4
+ANALYSIS_VERSION = 5
 SR = beatmodel.SR
 
 
@@ -40,6 +41,9 @@ class Track:
     cues: list[Cue] = field(default_factory=list)
     reviewed: bool = False
     edited: bool = False
+    source: str = ""            # "rekordbox" (grid/key/phrases from rekordbox) or "cueforge"
+    grid_edited: bool = False   # user changed the grid in CueForge (then the export writes it)
+    rb: dict | None = None      # rekordbox analysis (RBAnalysis.to_dict), when source == "rekordbox"
     # heavy arrays (lazy loaded from cache)
     _wave: np.ndarray | None = None
     _struct: np.ndarray | None = None
@@ -117,12 +121,14 @@ class Track:
     # ---- undo ----
     def _state(self) -> dict:
         return {"grid": self.grid.to_dict() if self.grid else None, "cues": [c.to_dict() for c in self.cues],
-                "key": self.key, "energy": self.energy, "reviewed": self.reviewed, "edited": self.edited}
+                "key": self.key, "energy": self.energy, "reviewed": self.reviewed, "edited": self.edited,
+                "grid_edited": self.grid_edited}
 
     def _restore(self, s: dict) -> None:
         self.grid = Grid.from_dict(s["grid"]) if s["grid"] else None
         self.cues = [Cue.from_dict(c) for c in s["cues"]]
         self.key, self.energy, self.reviewed, self.edited = s["key"], s["energy"], s["reviewed"], s["edited"]
+        self.grid_edited = s.get("grid_edited", False)
 
     def checkpoint(self) -> None:
         """Call before every user edit."""
@@ -147,7 +153,12 @@ class Track:
 
     # ---- editing helpers ----
     def regenerate_cues(self, settings: CueSettings | None = None) -> None:
-        if self.grid is None or self.struct is None:
+        if self.grid is None:
+            return
+        if self.source == "rekordbox" and self.rb and self.rb.get("phrases"):
+            self.segments, self.cues = _rb_cues(self, settings)
+            return
+        if self.struct is None:
             return
         F = bar_features(self.struct, self.grid, self.duration)
         self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
@@ -170,6 +181,7 @@ class Track:
             "key": self.key, "key_conf": self.key_conf, "energy": self.energy,
             "segments": [s.to_list() for s in self.segments], "cues": [c.to_dict() for c in self.cues],
             "reviewed": self.reviewed, "edited": self.edited, "error": self.error,
+            "source": self.source, "grid_edited": self.grid_edited, "rb": self.rb,
         }
 
     def save(self) -> None:
@@ -196,6 +208,7 @@ class Track:
         self.segments = [Segment(int(a), int(b), c == "full") for a, b, c in d.get("segments", [])]
         self.cues = [Cue.from_dict(c) for c in d.get("cues", [])]
         self.reviewed, self.edited = bool(d.get("reviewed")), bool(d.get("edited"))
+        self.source, self.grid_edited, self.rb = d.get("source", ""), bool(d.get("grid_edited")), d.get("rb")
         self.analyzed = self.grid is not None
         self.error = ""
         return self.analyzed
@@ -209,51 +222,84 @@ class Track:
         return t
 
 
+def _rb_cues(track: Track, settings: CueSettings | None):
+    from .audio import rekordbox_time_offset
+    rb = track.rb
+    off = rekordbox_time_offset(track.path)
+    times = [t - off for t in rb["beat_times"]]
+    first_down = next((i for i, n in enumerate(rb["beat_numbers"]) if n == 1), 0)
+    return cues_from_phrases([tuple(p) for p in rb["phrases"]], rb["mood"], times, first_down, track.duration, settings)
+
+
 def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[float, float] = (85, 175),
-            cancelled: Callable[[], bool] | None = None, progress: Callable[[str], None] | None = None) -> Track:
-    """Full analysis of one track. Overwrites previous analysis (and any edits)."""
-    t0 = time.time()
+            cancelled: Callable[[], bool] | None = None, progress: Callable[[str], None] | None = None,
+            use_rekordbox: bool = True) -> Track:
+    """Full analysis of one track. Overwrites previous analysis (and any edits).
+
+    With use_rekordbox and the track analyzed in the local rekordbox library, the grid, BPM, key and
+    phrase-based cues come straight from rekordbox; CueForge only adds the waveform and energy."""
+    from .audio import rekordbox_time_offset
+
+    rb = None
+    if use_rekordbox:
+        try:
+            from . import rbsource
+            a = rbsource.analysis(track.path)
+            rb = a.to_dict() if a is not None else None
+        except Exception:
+            rb = None
     if progress:
         progress("Decoding")
     y = decode_mono(track.path, SR)
     duration = len(y) / SR
     if cancelled and cancelled():
         raise InterruptedError
-    if progress:
-        progress("Beats")
-    b, d = beatmodel.beat_logits(y, cancelled)
-    grid = estimate_grid(b, d, *bpm_range)
-    if progress:
-        progress("Structure")
     wave, struct = band_frames(y, SR)
-    F = bar_features(struct, grid, duration)
-    segments = find_segments(F, (settings or CueSettings()).min_section_bars)
-    cues = generate_cues(segments, grid, duration, settings)
-    if progress:
-        progress("Key")
-    tonic, minor, kconf = detect_key(y, SR)
+    track.duration = duration
+    track._wave, track._struct = wave, struct
+    if rb is not None:
+        off = rekordbox_time_offset(track.path)
+        grid = grid_from_rekordbox(rb["beat_times"], rb["beat_numbers"], rb["bpms"], off)
+        track.source, track.rb, track.grid = "rekordbox", rb, grid
+        if rb["phrases"]:
+            segments, cues = _rb_cues(track, settings)
+        else:
+            segments = find_segments(bar_features(struct, grid, duration), (settings or CueSettings()).min_section_bars)
+            cues = generate_cues(segments, grid, duration, settings)
+        from .features import parse_key
+        pk = parse_key(rb["key"]) if rb["key"] else None
+        key, kconf = (key_name(*pk), 1.0) if pk else ("", 0.0)
+        if not pk:
+            tonic, minor, kconf = detect_key(y, SR)
+            key = key_name(tonic, minor)
+    else:
+        if progress:
+            progress("Beats")
+        b, d = beatmodel.beat_logits(y, cancelled)
+        grid = estimate_grid(b, d, *bpm_range)
+        track.source, track.rb, track.grid = "cueforge", None, grid
+        segments = find_segments(bar_features(struct, grid, duration), (settings or CueSettings()).min_section_bars)
+        cues = generate_cues(segments, grid, duration, settings)
+        tonic, minor, kconf = detect_key(y, SR)
+        key = key_name(tonic, minor)
     full_mask = np.zeros(len(struct), bool)
-    for s in segments:
-        if s.full:
-            a = int(grid.bar_time(s.start_bar, duration) * WAVE_FPS)
-            e = int(grid.bar_time(s.end_bar, duration) * WAVE_FPS)
-            full_mask[a:e] = True
+    for sgm in segments:
+        if sgm.full:
+            a = int(grid.bar_time(sgm.start_bar, duration) * WAVE_FPS)
+            e = int(grid.bar_time(sgm.end_bar, duration) * WAVE_FPS)
+            full_mask[max(0, a):max(0, e)] = True
     energy = energy_rating(y, SR, struct, full_mask, grid.bpm)
 
     np.savez_compressed(cache_dir() / f"{track.cache_key}.npz", wave=wave, struct=np.log10(struct + 1e-10).astype(np.float16))
-    track.duration = duration
-    track.grid = grid
-    track.key = key_name(tonic, minor)
+    track.key = key
     track.key_conf = round(kconf, 3)
     track.energy = energy
     track.segments = segments
     track.cues = cues
-    track._wave, track._struct = wave, struct
-    track.analyzed, track.error, track.reviewed, track.edited = True, "", False, False
+    track.analyzed, track.error, track.reviewed, track.edited, track.grid_edited = True, "", False, False, False
     track.undo_stack.clear()
     track.redo_stack.clear()
     track.save()
-    _ = t0
     return track
 
 

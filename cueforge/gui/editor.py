@@ -89,6 +89,9 @@ class TrackEditor(QWidget):
         tv.addWidget(self.title)
         tv.addWidget(self.artist)
         head.addLayout(tv, 1)
+        self.src = QLabel("")
+        self.src.setStyleSheet(f"color: {theme.ACCENT2};")
+        head.addWidget(self.src)
         self.warn = QLabel("")
         self.warn.setStyleSheet(f"color: {theme.WARN}; font-weight: 600;")
         head.addWidget(self.warn)
@@ -300,6 +303,7 @@ class TrackEditor(QWidget):
         self.btn_play.setEnabled(t is not None)
         self.btn_start.setEnabled(t is not None)
         if t is None:
+            self.src.setText("")
             self.title.setText("No track selected")
             self.artist.setText("Open a folder, analyze it, then pick a track to review its cues.")
             self.warn.setText("")
@@ -310,6 +314,12 @@ class TrackEditor(QWidget):
             return
         self.title.setText(t.title)
         self.artist.setText(f"{t.artist}   ·   {t.path.name}")
+        if t.analyzed and t.source == "rekordbox":
+            self.src.setText("Grid · key · phrases from rekordbox" if t.rb and t.rb.get("phrases") else "Grid · key from rekordbox")
+        elif t.analyzed:
+            self.src.setText("")
+        else:
+            self.src.setText("")
         if self.locked:
             self.warn.setText("Analyzing…")
         elif t.error:
@@ -615,6 +625,7 @@ class TrackEditor(QWidget):
             for c in t.cues:
                 c.time = round(float(np.clip(c.time + dt, 0, t.duration - 0.001)), 4)
         g.confidence = 1.0
+        t.grid_edited = True
         if t.struct is not None:
             t.segments = find_segments(bar_features(t.struct, g, t.duration), self.settings.min_section_bars)
         self.detail.invalidate()
@@ -662,6 +673,7 @@ class TrackEditor(QWidget):
         bpm = round(60.0 / sl, 2)
         anchor = float(ic + g.downbeat_phase * sl)
         t.grid = Grid(bpm=bpm, anchor=anchor, confidence=0.5)
+        t.grid_edited = True
         bar = 4 * t.grid.beat_len
         t.grid.anchor = float(anchor - np.floor(anchor / bar + 1e-9) * bar)
         for c in t.cues:

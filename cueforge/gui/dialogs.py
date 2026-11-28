@@ -305,8 +305,10 @@ class SettingsDialog(QDialog):
         gl.addWidget(QLabel("<b>Colour</b>"), 0, 2)
         self.rows = {}
         names = {"intro": "Intro (track start)", "drop": "Drop (beat comes in)", "break": "Breakdown",
-                 "build": "Build-up (8 bars before drop)", "outro": "Outro / mix out", "custom": "Manual cue"}
-        for r, k in enumerate(["intro", "drop", "break", "build", "outro", "custom"], start=1):
+                 "build": "Build-up / rekordbox “Up”", "outro": "Outro / mix out", "verse": "Verse (pop / hip-hop)",
+                 "chorus": "Chorus (pop / hip-hop)", "bridge": "Bridge (pop / hip-hop)", "custom": "Manual cue"}
+        order = ["intro", "drop", "break", "build", "outro", "verse", "chorus", "bridge", "custom"]
+        for r, k in enumerate(order, start=1):
             cfg = {**DEFAULT_CUE_TYPES[k], **settings.cue_types.get(k, {})}
             le = QLineEdit(cfg["label"])
             cb = ColorButton(cfg["color"])
@@ -322,17 +324,23 @@ class SettingsDialog(QDialog):
         self.minbars.setRange(2, 32)
         self.minbars.setValue(settings.min_section_bars)
         self.minbars.setSuffix(" bars")
-        gl.addWidget(self.build, 7, 0, 1, 3)
-        gl.addWidget(self.numbers, 8, 0, 1, 3)
+        gl.addWidget(self.build, 10, 0, 1, 3)
+        gl.addWidget(self.numbers, 11, 0, 1, 3)
         h = QHBoxLayout()
         h.addWidget(QLabel("Shortest section that gets a cue"))
         h.addWidget(self.minbars)
         h.addStretch(1)
-        gl.addLayout(h, 9, 0, 1, 3)
+        gl.addLayout(h, 12, 0, 1, 3)
         lay.addWidget(g1)
 
         g2 = QGroupBox("Analysis")
         f = QFormLayout(g2)
+        self.use_rb = QCheckBox("Use rekordbox's own analysis for tracks in my rekordbox library (recommended)")
+        self.use_rb.setToolTip("Grid, BPM and key are copied exactly from rekordbox and cues are placed on rekordbox's\n"
+                               "phrase analysis (Intro / Verse / Chorus / Up / Down / Outro). Tracks not in rekordbox\n"
+                               "are analyzed by CueForge.")
+        self.use_rb.setChecked(settings.use_rekordbox)
+        f.addRow(self.use_rb)
         self.bmin = QDoubleSpinBox()
         self.bmax = QDoubleSpinBox()
         for w, v in ((self.bmin, settings.bpm_min), (self.bmax, settings.bpm_max)):
@@ -374,6 +382,7 @@ class SettingsDialog(QDialog):
         self.minbars.setValue(4)
         self.bmin.setValue(85)
         self.bmax.setValue(175)
+        self.use_rb.setChecked(True)
 
     def _ok(self):
         s = self.s
@@ -388,6 +397,7 @@ class SettingsDialog(QDialog):
         s.bpm_min, s.bpm_max = lo, hi
         s.jobs = self.jobs.value()
         s.recursive = self.recursive.isChecked()
+        s.use_rekordbox = self.use_rb.isChecked()
         self.accept()
 
 

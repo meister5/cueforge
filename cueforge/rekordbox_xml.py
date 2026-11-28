@@ -167,7 +167,8 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
         el = ET.SubElement(coll, "TRACK", attrs)
         off = rekordbox_time_offset(t.path) if opts.decoder_compensation else 0.0
         g = t.grid
-        if opts.beat_grid and g is not None and g.bpm > 0:
+        keep_rb_grid = t.source == "rekordbox" and not t.grid_edited   # rekordbox already has this exact grid
+        if opts.beat_grid and g is not None and g.bpm > 0 and not keep_rb_grid:
             if g.variable and len(g.beats) > 8:
                 beats = g.beats
                 ph = g.downbeat_phase

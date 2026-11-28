@@ -7,8 +7,8 @@ from PySide6.QtGui import QColor, QFont
 from ..library import Track
 from . import theme
 
-COLUMNS = ["", "Title", "Artist", "BPM", "Key", "Energy", "Cues", "Time", "Status"]
-C_ICON, C_TITLE, C_ARTIST, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME, C_STATUS = range(len(COLUMNS))
+COLUMNS = ["", "Title", "Artist", "BPM", "Key", "Energy", "Cues", "Time", "Analysis", "Status"]
+C_ICON, C_TITLE, C_ARTIST, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME, C_SOURCE, C_STATUS = range(len(COLUMNS))
 
 STATUS_COLORS = {
     "Reviewed": theme.OK, "Edited": theme.ACCENT2, "Analyzed": theme.TEXT, "Check grid": theme.WARN,
@@ -83,7 +83,17 @@ class TrackModel(QAbstractTableModel):
                 return f"{int(d // 60)}:{int(d % 60):02d}" if d else ""
             if c == C_STATUS:
                 return self.status(t)
+            if c == C_SOURCE:
+                if not t.analyzed:
+                    return ""
+                return ("rekordbox" + (" ✎" if t.grid_edited else "")) if t.source == "rekordbox" else "CueForge"
         elif role == Qt.ToolTipRole:
+            if c == C_SOURCE and t.analyzed:
+                if t.source == "rekordbox":
+                    ph = "phrases" if t.rb and t.rb.get("phrases") else "no phrase analysis (cues from CueForge)"
+                    return f"Grid, BPM and key from rekordbox; cues from rekordbox {ph}" + (
+                        "\nYou edited the grid — your grid will be exported." if t.grid_edited else "")
+                return "Analyzed by CueForge (track not found in your rekordbox library)"
             if c == C_STATUS and t.error:
                 return t.error
             if c == C_TITLE:
@@ -101,8 +111,10 @@ class TrackModel(QAbstractTableModel):
                 return camelot_color(t.camelot)
             if c == C_ARTIST:
                 return QColor(theme.MUTED)
+            if c == C_SOURCE:
+                return QColor(theme.ACCENT2 if t.source == "rekordbox" else theme.MUTED)
         elif role == Qt.TextAlignmentRole:
-            if c in (C_ICON, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME):
+            if c in (C_ICON, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME, C_SOURCE):
                 return int(Qt.AlignCenter)
             return int(Qt.AlignVCenter | Qt.AlignLeft)
         elif role == Qt.UserRole:  # sort key

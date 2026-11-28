@@ -20,6 +20,9 @@ DEFAULT_CUE_TYPES = {
     "drop": {"label": "Drop", "color": COLORS["red"]},
     "break": {"label": "Break", "color": COLORS["blue"]},
     "outro": {"label": "Outro", "color": COLORS["orange"]},
+    "verse": {"label": "Verse", "color": COLORS["aqua"]},
+    "chorus": {"label": "Chorus", "color": COLORS["red"]},
+    "bridge": {"label": "Bridge", "color": COLORS["purple"]},
     "custom": {"label": "Cue", "color": COLORS["pink"]},
 }
 
@@ -191,8 +194,71 @@ def assign_slots(cues: list[Cue]) -> None:
         c.slot = -1
     order = sorted(cues, key=lambda c: c.time)
     if len(order) > 8:
-        prio = {"intro": 0, "drop": 1, "outro": 2, "break": 3, "build": 4, "custom": 5}
+        prio = {"intro": 0, "drop": 1, "chorus": 1, "outro": 2, "break": 3, "bridge": 3, "verse": 4, "build": 5,
+                "custom": 6}
         keep = sorted(order, key=lambda c: (prio.get(c.kind, 9), c.time))[:8]
         order = sorted(keep, key=lambda c: c.time)
     for i, c in enumerate(order):
         c.slot = i
+
+
+def _phrase_kind(label: str, mood: str) -> str:
+    if label == "Intro":
+        return "intro"
+    if label == "Outro":
+        return "outro"
+    if mood == "high":
+        return {"Up": "build", "Down": "break", "Chorus": "drop"}.get(label, "custom")
+    if label.startswith("Verse"):
+        return "verse"
+    return {"Chorus": "chorus", "Bridge": "bridge"}.get(label, "custom")
+
+
+def cues_from_phrases(phrases: list[tuple[int, str]], mood: str, beat_times: list[float], first_down_idx: int,
+                      duration: float, settings: CueSettings | None = None) -> tuple[list[Segment], list[Cue]]:
+    """Segments + cues placed exactly on rekordbox's phrase starts.
+
+    `phrases` are (1-based beat index into `beat_times`, rekordbox label); `beat_times` in CueForge's timeline."""
+    st = settings or CueSettings()
+    T = st.cue_types
+    n = len(beat_times)
+    runs: list[tuple[int, str]] = []
+    for beat, label in sorted(phrases):
+        kind = _phrase_kind(label, mood)
+        if runs and _phrase_kind(runs[-1][1], mood) == kind:
+            continue  # same section continues (e.g. Chorus, Chorus / Verse 1, Verse 2)
+        runs.append((beat, label))
+    # segments (bar indices relative to the first downbeat) for the waveform shading
+    segs: list[Segment] = []
+    for i, (beat, label) in enumerate(runs):
+        end_beat = runs[i + 1][0] if i + 1 < len(runs) else n + 1
+        kind = _phrase_kind(label, mood)
+        b0 = max(0, (beat - 1 - first_down_idx) // 4)
+        b1 = max(b0 + 1, (end_beat - 1 - first_down_idx) // 4)
+        segs.append(Segment(int(b0), int(b1), kind in ("drop", "chorus") or (mood == "high" and kind == "build")))
+    events = []
+    for beat, label in runs:
+        kind = _phrase_kind(label, mood)
+        if kind == "build" and not st.include_build and mood == "high":
+            # "Up" sections are only cued when they lead straight into a drop and the user wants builds
+            continue
+        idx = min(max(beat - 1, 0), n - 1)
+        t = beat_times[idx]
+        if 0 <= t < duration:
+            events.append((t, kind))
+    if not any(k == "intro" for _, k in events) and n:
+        events.insert(0, (max(0.0, beat_times[first_down_idx]), "intro"))
+    totals: dict[str, int] = {}
+    for _, k in events:
+        totals[k] = totals.get(k, 0) + 1
+    counts: dict[str, int] = {}
+    cues = []
+    for t, kind in sorted(events):
+        counts[kind] = counts.get(kind, 0) + 1
+        cfg = T.get(kind, T["custom"])
+        label = cfg["label"]
+        if st.number_repeats and totals[kind] > 1 and kind not in ("intro", "outro"):
+            label = f"{label} {counts[kind]}"
+        cues.append(Cue(time=round(t, 4), name=label, color=cfg["color"], kind=kind))
+    assign_slots(cues)
+    return segs, cues
