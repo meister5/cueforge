@@ -70,10 +70,16 @@ class Track:
 
     @property
     def bpm(self) -> float:
-        return self.grid.bpm if self.grid else 0.0
+        if not self.grid:
+            return 0.0
+        if self.source == "rekordbox" and not self.grid_edited and self.rb and self.rb.get("bpms"):
+            return round(float(self.rb["bpms"][0]), 2)  # show exactly what rekordbox shows
+        return self.grid.bpm
 
     @property
     def needs_review(self) -> bool:
+        if self.source == "rekordbox" and not self.grid_edited:
+            return False
         return bool(self.grid and (self.grid.confidence < 0.45 or self.grid.variable))
 
     @property
