@@ -66,6 +66,15 @@ def run(argv: list[str]) -> int:
                                              "cues": [c.name for c in tr.cues]})(analyze(t)))
 
         from .rekordbox_xml import export, read_xml
+        def rekordbox():
+            from . import rbsource
+            ok = rbsource.available()
+            # a machine without rekordbox is fine; a reader that can't load at all is not
+            err = rbsource.last_error() or ""
+            if not ok and ("sqlcipher" in err.lower() or "No module" in err):
+                raise RuntimeError(err)
+            return {"library_found": ok, "tracks": rbsource.count() if ok else 0, "note": err[:120]}
+        step("rekordbox", rekordbox)
         step("export", lambda: len(read_xml(export([t], tmp / "x.xml"))))
 
         def player():
