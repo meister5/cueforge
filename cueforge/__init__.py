@@ -1,4 +1,4 @@
 """CueForge — automatic hot cues, beat grids, key and energy tagging for DJs."""
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 APP_NAME = "CueForge"
