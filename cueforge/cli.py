@@ -52,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     _ensure_model()
+    beatmodel.configure_threads(args.jobs)
     todo = [t for t in tracks if args.force or not t.analyzed]
     print(f"{len(tracks)} tracks, {len(todo)} to analyze", flush=True)
     t0 = time.time()

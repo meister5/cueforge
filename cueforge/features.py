@@ -124,27 +124,29 @@ def detect_key(y: np.ndarray, sr: int) -> tuple[int, bool, float]:
 
 
 def energy_rating(y: np.ndarray, sr: int, struct: np.ndarray, full_mask_frames: np.ndarray, bpm: float) -> int:
-    """1..10 energy estimate: loudness of the main sections, low-end weight, brightness, tempo."""
-    if len(struct) == 0:
+    """1..10 energy estimate from the main (full) sections: loudness, percussive busy-ness, brightness,
+    low-end weight, tempo and how much of the track is 'full'. Calibrated so club tracks land ~4-8 and
+    harder/faster styles reach 9-10."""
+    if len(struct) == 0 or len(y) == 0:
         return 5
+    n = len(struct)
+    sel = full_mask_frames[:n] if full_mask_frames is not None and full_mask_frames[:n].any() else np.ones(n, bool)
     tot = struct.sum(1) + 1e-12
-    sel = full_mask_frames if full_mask_frames is not None and full_mask_frames.any() else np.ones(len(struct), bool)
-    rms_db = 10 * np.log10(np.mean(y.astype(np.float64) ** 2) + 1e-12)
-    loud = 10 * np.log10(tot[sel].mean() / (len(y) / sr + 1e-9) + 1e-12)
+    hop = sr // WAVE_FPS
+    fr = np.add.reduceat(y.astype(np.float64) ** 2, np.arange(0, len(y), hop)) / hop
+    m = min(len(fr), n)
+    full_db = 10 * np.log10(fr[:m][sel[:m]].mean() + 1e-12) if sel[:m].any() else 10 * np.log10(fr.mean() + 1e-12)
     high_ratio = float(np.median(struct[sel, 3] / tot[sel]))
     sub_ratio = float(np.median(struct[sel, 0] / tot[sel]))
-    # onset density in the high band (hats/percussion busy-ness)
     h = np.log1p(struct[:, 3] / (np.median(struct[:, 3]) + 1e-9))
     flux = np.maximum(0, np.diff(h))
     busy = float(np.mean(flux[sel[1:]])) if sel[1:].any() else float(np.mean(flux))
-    full_frac = float(sel.mean())
-    score = (
-        0.45 * np.clip((rms_db + 16) / 10, 0, 1)
-        + 0.15 * np.clip(busy / 0.25, 0, 1)
-        + 0.10 * np.clip(high_ratio / 0.06, 0, 1)
-        + 0.10 * np.clip(sub_ratio / 0.5, 0, 1)
-        + 0.10 * np.clip((bpm - 100) / 40, 0, 1)
-        + 0.10 * np.clip(full_frac / 0.8, 0, 1)
-    )
-    _ = loud
-    return int(np.clip(round(1 + score * 9), 1, 10))
+    frac = float(sel.mean())
+    c = lambda v: float(np.clip(v, 0, 1))
+    score = (0.35 * c((full_db + 14) / 11)
+             + 0.20 * c((busy - 0.02) / 0.13)
+             + 0.10 * c((np.log(max(high_ratio, 1e-4)) - np.log(0.002)) / (np.log(0.05) - np.log(0.002)))
+             + 0.10 * c((sub_ratio - 0.3) / 0.6)
+             + 0.15 * c((bpm - 90) / 60)
+             + 0.10 * c((frac - 0.2) / 0.65))
+    return int(np.clip(round(1 + 9 * c((score - 0.25) / 0.7)), 1, 10))

@@ -125,6 +125,7 @@ class AnalysisManager(QObject):
             self._cancel = threading.Event()
             self._total = self._done = self._ok = self._failed = 0
         self.pool.setMaxThreadCount(max(1, jobs))
+        beatmodel.configure_threads(jobs)
         self._total += len(tracks)
         for t in tracks:
             t.error = ""

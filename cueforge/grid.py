@@ -200,7 +200,7 @@ def estimate_grid(beat_logit: np.ndarray, down_logit: np.ndarray, bpm_min: float
     r_free = float(np.sqrt(np.mean((bt[keep] - (ph + sl * idx[keep])) ** 2))) if keep.any() else 1.0
     rint = round(bpm)
     r_int, i_int = fit_for(60.0 / rint) if keep.any() else (1.0, ph)
-    if abs(bpm - rint) < 0.06 and r_int < r_free + 0.004:
+    if abs(bpm - rint) < 0.06 and r_int < max(r_free * 1.6, r_free + 0.008):
         bpm, ph = float(rint), i_int
     else:
         bpm = round(float(bpm), 2)

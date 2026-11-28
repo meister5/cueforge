@@ -23,8 +23,15 @@ MODEL_URL = "https://github.com/meister5/cueforge/releases/download/model-v1/bea
 MODEL_SHA256 = "43dc0b125fefc2a2235af446806c886b6763887d2f167ec1deb95a384f55a391"
 CHUNK, BORDER = 1500, 6
 
-_session = None
+_local = threading.local()
 _session_lock = threading.Lock()
+_threads_per_session = max(1, (os.cpu_count() or 2) // 2)
+
+
+def configure_threads(parallel_jobs: int) -> None:
+    """Split CPU threads between parallel analysis jobs (one ONNX session per worker thread)."""
+    global _threads_per_session
+    _threads_per_session = max(1, (os.cpu_count() or 2) // max(1, parallel_jobs))
 
 
 class ModelMissing(RuntimeError):
@@ -79,19 +86,22 @@ def download_model(progress: Callable[[int, int], None] | None = None,
 
 
 def get_session():
-    global _session
-    with _session_lock:
-        if _session is None:
-            p = model_path()
-            if p is None:
-                raise ModelMissing("Beat model not downloaded yet")
-            import onnxruntime as ort
+    sess = getattr(_local, "session", None)
+    if sess is not None and getattr(_local, "threads", None) == _threads_per_session:
+        return sess
+    p = model_path()
+    if p is None:
+        raise ModelMissing("Beat model not downloaded yet")
+    import onnxruntime as ort
 
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = max(1, (os.cpu_count() or 2) // 2)
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            _session = ort.InferenceSession(str(p), opts, providers=["CPUExecutionProvider"])
-        return _session
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = _threads_per_session
+    opts.inter_op_num_threads = 1
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    with _session_lock:
+        sess = ort.InferenceSession(str(p), opts, providers=["CPUExecutionProvider"])
+    _local.session, _local.threads = sess, _threads_per_session
+    return sess
 
 
 # ---- log-mel frontend (identical to beat_this' torchaudio MelSpectrogram config) ----
