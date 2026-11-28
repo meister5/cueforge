@@ -316,8 +316,8 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
                B Chorus/Drop – the in point: the track should be fully in here
                C Mix Out  – start bringing the next track in (lead_bars before the out point)
                D Out      – the track should be fully out here
-               E Loop     – loop_bars loop at the start (extends the intro while mixing in)
-               F Out Loop – loop_bars loop at the out point (extends the tail while mixing out)
+               E Loop     – loop_bars loop in the mix-in window (moved off fades/vocals by library.place_loops)
+               F Out Loop – loop_bars loop in the outro (same)
                G, H       – the next choruses/drops, for jumping around
     Every section stays as a memory cue, so the structure is still visible."""
     T = settings.cue_types
@@ -369,7 +369,7 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
         out_i = None
     lb = max(0, int(settings.loop_bars)) * 4
     if lb:
-        hot.append(mk("loop", first, loop_beats=lb))
+        hot.append(mk("loop", mix_in if target is not None else first, loop_beats=lb))
         if out_i is not None and out_i + lb < len(beats):
             hot.append(mk("loop", out_i, name=f"{T['out']['label']} Loop", loop_beats=lb))
     # remaining pads: later choruses/drops

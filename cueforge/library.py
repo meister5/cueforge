@@ -209,6 +209,7 @@ class Track:
             F = bar_features(self.struct, self.grid, self.duration)
             self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
             self.cues = generate_cues(self.segments, self.grid, self.duration, settings)
+        place_loops(self)
         label_mix_vocals(self)
 
     def shift_cues_with_grid(self, old: Grid, new: Grid) -> None:
@@ -278,6 +279,90 @@ def _rb_cues(track: Track, settings: CueSettings | None):
     segs, cues = cues_from_phrases([tuple(p) for p in rb["phrases"]], rb["mood"], times, first_down, track.duration,
                                    settings)
     return segs, cues
+
+
+def _loudness(track: Track) -> tuple[np.ndarray, float] | None:
+    w = track.wave
+    if w is None or not len(w):
+        return None
+    lv = w.astype(np.float32).sum(1)
+    k = max(1, int(WAVE_FPS * 0.5))
+    lv = np.convolve(lv, np.ones(k) / k, mode="same")
+    body = lv[lv > 0]
+    return lv, float(np.median(body)) if len(body) else 1.0
+
+
+def place_loops(track: Track) -> None:
+    """Move the phrasing loops to where they're useful while blending.
+
+    In loop: inside the mix-in window (Mix In -> chorus/drop), never on a fade-in, preferring a stretch without vocals.
+    Out loop: inside the first 8 bars of the outro, never on the fade-out, preferring no vocals.
+    Candidates start on downbeats; the earliest of equally good spots wins."""
+    g = track.grid
+    loops = sorted([c for c in track.cues if c.is_loop and c.kind == "loop" and c.slot >= 0], key=lambda c: c.time)
+    if g is None or not loops:
+        return
+    dur = track.duration
+    beats = g.beat_times(dur)
+    downs = g.downbeat_times(dur)
+    if len(beats) < 16 or len(downs) < 4:
+        return
+    hot = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop], key=lambda c: c.time)
+    loud = _loudness(track)
+
+    def nb(t):
+        return int(np.argmin(np.abs(beats - t)))
+
+    def score(t0, t1) -> float:
+        sc = 0.0
+        f = track.vocal_fraction(t0, t1)
+        if f is not None:
+            sc += f
+        if loud is not None:
+            lv, med = loud
+            a, b = int(t0 * WAVE_FPS), int(t1 * WAVE_FPS)
+            seg = lv[max(0, a):max(0, b)]
+            if len(seg):
+                r = float(seg.mean()) / max(med, 1e-6)
+                lo = float(np.percentile(seg, 10)) / max(med, 1e-6)
+                sc += 3.0 * max(0.0, 0.75 - r) + 2.0 * max(0.0, 0.4 - lo)   # fades / near-silence
+        return sc
+
+    def best(a: float, b: float, n_beats: int, fallback: float) -> float:
+        cands = []
+        for d in downs:
+            i = nb(d)
+            if i + n_beats >= len(beats):
+                break
+            end = beats[i + n_beats]
+            if d >= a - 0.05 and end <= b + 0.05:
+                cands.append((score(d, end) + 0.002 * len(cands), d))
+        if not cands:
+            return fallback
+        return min(cands)[1]
+
+    def set_loop(c: Cue, t: float, n_beats: int):
+        i = nb(t)
+        j = min(len(beats) - 1, i + n_beats)
+        c.time, c.length = round(float(beats[i]), 4), round(float(beats[j] - beats[i]), 4)
+
+    bl = float(np.median(np.diff(beats)))
+    for k, c in enumerate(loops):
+        n_beats = max(4, int(round(c.length / bl))) if bl > 0 else 16
+        if k == 0:
+            mi = next((h for h in hot if h.kind == "mixin"), None)
+            start = mi.time if mi else (hot[0].time if hot else 0.0)
+            inp = next((h for h in hot if h.time > start + 0.05 and h.kind != "mixin"), None)
+            end = inp.time if inp else start + n_beats * bl * 2
+            if end - start < n_beats * bl:          # short mix-in window: allow the loop to run into the in point
+                end = start + n_beats * bl * 2
+            set_loop(c, best(start, end, n_beats, start), n_beats)
+        else:
+            out = next((h for h in hot if h.kind == "out"), None)
+            if out is None:
+                continue
+            end = min(dur - 1.0, out.time + 8 * 4 * bl + n_beats * bl)
+            set_loop(c, best(out.time, end, n_beats, out.time), n_beats)
 
 
 def label_mix_vocals(track: Track) -> None:
@@ -356,6 +441,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     track.energy = energy
     track.segments = segments
     track.cues = cues
+    place_loops(track)
     label_mix_vocals(track)
     track.analyzed, track.error, track.reviewed, track.edited, track.grid_edited = True, "", False, False, False
     track.undo_stack.clear()

@@ -25,8 +25,8 @@ def test_phrasing_layout_pop():
     # C Mix Out = 8 bars before the outro (beat 241 -> idx 240 -> 208); D Out = outro
     assert hot[2].kind == "mixout" and abs(hot[2].time - b[208]) < 1e-3
     assert hot[3].kind == "out" and abs(hot[3].time - b[240]) < 1e-3
-    # E intro loop, 4 bars; F out loop, 4 bars
-    assert hot[4].is_loop and abs(hot[4].time - b[0]) < 1e-3 and abs(hot[4].length - 8.0) < 1e-3
+    # E loop starts in the mix-in window (at Mix In before refinement), 4 bars; F out loop at Out
+    assert hot[4].is_loop and abs(hot[4].time - b[16]) < 1e-3 and abs(hot[4].length - 8.0) < 1e-3
     assert hot[5].is_loop and abs(hot[5].time - b[240]) < 1e-3
     # G, H later choruses
     assert hot[6].kind == "chorus" and abs(hot[6].time - b[112]) < 1e-3
@@ -132,3 +132,31 @@ def test_mix_vocals_and_labels(tmp_path):
     label_mix_vocals(t)   # idempotent
     assert t.cues[0].name == "Mix In · Inst"
     assert _comment(t, ExportOptions()) == "Energy 6 | 8A | In Inst / Out Vox"
+
+
+def test_place_loops_avoids_fade_and_vocals(tmp_path):
+    from cueforge.features import WAVE_FPS
+    from cueforge.grid import Grid
+    from cueforge.library import Track, place_loops
+    p = tmp_path / "a.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 240.0, Grid(bpm=120.0, anchor=0.0), True   # bar = 2 s
+    n = int(240 * WAVE_FPS)
+    wave = np.full((n, 3), 150, np.uint8)
+    wave[: int(8 * WAVE_FPS)] = 20                 # fade-in: first 4 bars quiet
+    wave[int(228 * WAVE_FPS):] = 10                # fade-out at the very end
+    t._wave = wave
+    lv = ["0"] * 2400                              # 10 fps vocal frames
+    for i in range(80, 120):                       # vocals 8 s - 12 s (bars 5-6)
+        lv[i] = "4"
+    t.rb = {"vocals": "".join(lv), "vocal_fps": 10.0}
+    # Mix In at bar 1 (clamped: early chorus at 24 s), Out at 200 s
+    t.cues = [Cue(0.0, "Mix In", "#0f0", "mixin", 0), Cue(24.0, "Chorus", "#f00", "chorus", 1),
+              Cue(184.0, "Mix Out", "#ff0", "mixout", 2), Cue(200.0, "Out", "#f80", "out", 3),
+              Cue(0.0, "Loop", "#0ff", "loop", 4, length=8.0), Cue(200.0, "Out Loop", "#0ff", "loop", 5, length=8.0)]
+    place_loops(t)
+    lp, olp = t.cues[4], t.cues[5]
+    # not in the fade (0-8 s), not over the vocal (8-12 s): first clean 4 bars start at 12 s
+    assert lp.time == 12.0 and abs(lp.length - 8.0) < 1e-6
+    assert olp.time == 200.0                       # outro start is clean
