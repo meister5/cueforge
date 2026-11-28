@@ -275,11 +275,10 @@ def grid_from_rekordbox(beat_times: list[float], beat_numbers: list[int], bpms: 
     else:
         resid = 1.0
     if resid < 0.0015:
-        bpm = round(60.0 / sl, 2)
-        if abs(bpm - round(float(bpms[0]), 2)) < 0.02:
-            bpm = round(float(bpms[0]), 2)
+        # exact tempo from rekordbox's beat positions (its displayed BPM is rounded to 0.01)
+        bpm = float(60.0 / sl)
         bar = 240.0 / bpm
-        a = float(times[first_down])
+        a = float(ic + sl * first_down)
         return Grid(bpm=bpm, anchor=float(a - np.floor(a / bar + 1e-9) * bar), confidence=1.0)
     drop = int(np.searchsorted(times, 0.0))
     t2 = times[drop:]
