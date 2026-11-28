@@ -91,3 +91,44 @@ def test_cue_dict_roundtrip_keeps_loop():
     c = Cue(1.5, "Loop", "#fff", "loop", slot=4, length=8.0)
     assert Cue.from_dict(c.to_dict()).length == 8.0
     assert "length" not in Cue(1.5, "x", "#fff").to_dict()
+
+
+def _pvdi_blob(levels, hop=1024, sr=22050):
+    import struct
+    body = bytes(levels)
+    tag = b"PVDI" + struct.pack(">IIIHHI", 24, 24 + len(body), hop, sr, 1, len(body)) + body
+    head = b"PMAI" + struct.pack(">II", 28, 28 + len(tag)) + b"\0" * 16
+    return head + b"PPTH" + struct.pack(">II", 16, 16) + b"\0" * 4 + tag
+
+
+def test_parse_pvdi():
+    from cueforge.rbsource import parse_pvdi
+    blob = _pvdi_blob([0, 0, 3, 4, 1, 0])
+    # fix the PMAI header length so the walker starts at PPTH
+    import struct
+    blob = blob[:4] + struct.pack(">I", 28) + blob[8:]
+    fps, lv = parse_pvdi(blob)
+    assert abs(fps - 22050 / 1024) < 1e-9 and lv == "003410"
+
+
+def test_mix_vocals_and_labels(tmp_path):
+    from cueforge.grid import Grid
+    from cueforge.library import Track, label_mix_vocals
+    from cueforge.rekordbox_xml import _comment, ExportOptions
+    p = tmp_path / "a.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed, t.energy, t.key = 200.0, Grid(bpm=120.0, anchor=0.0), True, 6, "Am"
+    fps = 10.0
+    lv = ["0"] * 2000
+    for i in range(1500, 1800):       # vocals 150 s – 180 s (the mix-out window)
+        lv[i] = "4"
+    t.rb = {"vocals": "".join(lv), "vocal_fps": fps}
+    t.cues = [Cue(10.0, "Mix In", "#0f0", "mixin", 0), Cue(26.0, "Chorus", "#f00", "chorus", 1),
+              Cue(150.0, "Mix Out", "#ff0", "mixout", 2), Cue(166.0, "Out", "#f80", "out", 3)]
+    assert t.mix_vocals() == (False, True)
+    label_mix_vocals(t)
+    assert [c.name for c in t.cues[:3]] == ["Mix In · Inst", "Chorus", "Mix Out · Vox"]
+    label_mix_vocals(t)   # idempotent
+    assert t.cues[0].name == "Mix In · Inst"
+    assert _comment(t, ExportOptions()) == "Energy 6 | 8A | In Inst / Out Vox"

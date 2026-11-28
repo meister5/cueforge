@@ -85,7 +85,11 @@ def _rgb(hexcolor: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-_TAG_RE = re.compile(r"\s*\[?Energy \d+(?: \| \d{1,2}[AB])?\]?\s*")
+_TAG_RE = re.compile(r"\s*\[?Energy \d+(?: \| (?:\d{1,2}[AB]|In \w+ / Out \w+|In \w+|Out \w+))*\]?\s*")
+
+
+def _vox_word(v) -> str:
+    return "" if v is None else ("Vox" if v else "Inst")
 
 
 def _comment(track: Track, opts: ExportOptions, existing: str = "") -> str:
@@ -93,6 +97,11 @@ def _comment(track: Track, opts: ExportOptions, existing: str = "") -> str:
     if not (opts.energy_to_comments and track.energy):
         return ""
     tag = f"Energy {track.energy}" + (f" | {track.camelot}" if track.camelot else "")
+    vin, vout = track.mix_vocals() if hasattr(track, "mix_vocals") else (None, None)
+    parts = [p for p in (f"In {_vox_word(vin)}" if vin is not None else "",
+                         f"Out {_vox_word(vout)}" if vout is not None else "") if p]
+    if parts:
+        tag += " | " + " / ".join(parts)
     own = _TAG_RE.sub(" ", existing or "").strip()
     return f"{own} [{tag}]" if own else tag
 

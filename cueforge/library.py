@@ -20,7 +20,9 @@ from .paths import cache_dir
 from .structure import (Cue, CueSettings, Segment, assign_slots, bar_features, cues_from_phrases, find_segments,
                         generate_cues)
 
-ANALYSIS_VERSION = 5
+ANALYSIS_VERSION = 6
+VOCAL_LEVEL = 1            # rekordbox vocal level (0-4) counted as "vocals"
+VOCAL_WINDOW_SHARE = 0.25  # a mix window "has vocals" when at least this share of it does
 SR = beatmodel.SR
 
 
@@ -47,6 +49,7 @@ class Track:
     # heavy arrays (lazy loaded from cache)
     _wave: np.ndarray | None = None
     _struct: np.ndarray | None = None
+    _vox: tuple | None = None
     undo_stack: list = field(default_factory=list)
     redo_stack: list = field(default_factory=list)
 
@@ -75,6 +78,43 @@ class Track:
         if self.source == "rekordbox" and not self.grid_edited and self.rb and self.rb.get("bpms"):
             return round(float(self.rb["bpms"][0]), 2)  # show exactly what rekordbox shows
         return self.grid.bpm
+
+    # ---- vocals (rekordbox vocal detection) ----
+    def vocal_curve(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """(frame times in CueForge's timeline, levels 0-4), or None when there's no vocal data."""
+        rb = self.rb or {}
+        if not rb.get("vocals") or not rb.get("vocal_fps"):
+            return None
+        key = (len(rb["vocals"]), rb["vocal_fps"])
+        if self._vox is None or self._vox[0] != key:
+            from .audio import rekordbox_time_offset
+            lv = np.frombuffer(rb["vocals"].encode("ascii"), np.uint8) - 48
+            t = np.arange(len(lv)) / float(rb["vocal_fps"]) - rekordbox_time_offset(self.path)
+            self._vox = (key, t, lv)
+        return self._vox[1], self._vox[2]
+
+    def vocal_fraction(self, t0: float, t1: float) -> float | None:
+        """Share of [t0, t1) where rekordbox hears vocals (None = unknown)."""
+        vc = self.vocal_curve()
+        if vc is None or t1 <= t0:
+            return None
+        t, lv = vc
+        m = (t >= t0) & (t < t1)
+        return float((lv[m] >= VOCAL_LEVEL).mean()) if m.any() else None
+
+    def mix_vocals(self) -> tuple[bool | None, bool | None]:
+        """Vocals in the mix-in window (Mix In -> in point) and the mix-out window (Mix Out -> Out)."""
+        def win(kind_a: str, kind_b: str | None):
+            hot = sorted([c for c in self.cues if c.slot >= 0 and not c.is_loop], key=lambda c: c.time)
+            a = next((c for c in hot if c.kind == kind_a), None)
+            if a is None:
+                return None
+            b = next((c for c in hot if c.time > a.time + 0.05 and (kind_b is None or c.kind == kind_b)), None)
+            if b is None:
+                return None
+            f = self.vocal_fraction(a.time, b.time)
+            return None if f is None else f >= VOCAL_WINDOW_SHARE
+        return win("mixin", None), win("mixout", "out")
 
     @property
     def needs_review(self) -> bool:
@@ -163,12 +203,13 @@ class Track:
             return
         if self.source == "rekordbox" and self.rb and self.rb.get("phrases"):
             self.segments, self.cues = _rb_cues(self, settings)
-            return
-        if self.struct is None:
-            return
-        F = bar_features(self.struct, self.grid, self.duration)
-        self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
-        self.cues = generate_cues(self.segments, self.grid, self.duration, settings)
+        else:
+            if self.struct is None:
+                return
+            F = bar_features(self.struct, self.grid, self.duration)
+            self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
+            self.cues = generate_cues(self.segments, self.grid, self.duration, settings)
+        label_mix_vocals(self)
 
     def shift_cues_with_grid(self, old: Grid, new: Grid) -> None:
         """Keep cues on the same bar/beat position when the grid changes."""
@@ -234,7 +275,20 @@ def _rb_cues(track: Track, settings: CueSettings | None):
     off = rekordbox_time_offset(track.path)
     times = [t - off for t in rb["beat_times"]]
     first_down = next((i for i, n in enumerate(rb["beat_numbers"]) if n == 1), 0)
-    return cues_from_phrases([tuple(p) for p in rb["phrases"]], rb["mood"], times, first_down, track.duration, settings)
+    segs, cues = cues_from_phrases([tuple(p) for p in rb["phrases"]], rb["mood"], times, first_down, track.duration,
+                                   settings)
+    return segs, cues
+
+
+def label_mix_vocals(track: Track) -> None:
+    """Phrasing cues say whether their mix window has vocals: "Mix In · Vox" / "Mix Out · Inst"."""
+    vin, vout = track.mix_vocals()
+    for c in track.cues:
+        base = c.name.split(" · ")[0]
+        if c.kind == "mixin" and vin is not None:
+            c.name = f"{base} · {'Vox' if vin else 'Inst'}"
+        elif c.kind == "mixout" and vout is not None:
+            c.name = f"{base} · {'Vox' if vout else 'Inst'}"
 
 
 def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[float, float] = (85, 175),
@@ -302,6 +356,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     track.energy = energy
     track.segments = segments
     track.cues = cues
+    label_mix_vocals(track)
     track.analyzed, track.error, track.reviewed, track.edited, track.grid_edited = True, "", False, False, False
     track.undo_stack.clear()
     track.redo_stack.clear()

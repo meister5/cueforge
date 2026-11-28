@@ -33,6 +33,8 @@ class RBAnalysis:
     phrases: list[tuple[int, str]] = field(default_factory=list)   # (1-based beat index, label)
     end_beat: int = 0
     content_id: str = ""
+    vocals: str = ""                        # rekordbox vocal detection (PVDI): one digit 0-4 per frame
+    vocal_fps: float = 0.0
 
     @property
     def constant_tempo(self) -> bool:
@@ -41,13 +43,40 @@ class RBAnalysis:
     def to_dict(self) -> dict:
         return {"beat_times": [round(t, 4) for t in self.beat_times], "beat_numbers": self.beat_numbers,
                 "bpms": [round(b, 3) for b in self.bpms], "key": self.key, "mood": self.mood,
-                "phrases": [list(p) for p in self.phrases], "end_beat": self.end_beat, "content_id": self.content_id}
+                "phrases": [list(p) for p in self.phrases], "end_beat": self.end_beat, "content_id": self.content_id,
+                "vocals": self.vocals, "vocal_fps": self.vocal_fps}
 
     @classmethod
     def from_dict(cls, d: dict) -> "RBAnalysis":
         return cls(beat_times=list(d["beat_times"]), beat_numbers=list(d["beat_numbers"]), bpms=list(d["bpms"]),
                    key=d.get("key", ""), mood=d.get("mood", ""), phrases=[tuple(p) for p in d.get("phrases", [])],
-                   end_beat=int(d.get("end_beat", 0)), content_id=str(d.get("content_id", "")))
+                   end_beat=int(d.get("end_beat", 0)), content_id=str(d.get("content_id", "")),
+                   vocals=str(d.get("vocals", "")), vocal_fps=float(d.get("vocal_fps", 0.0)))
+
+
+def parse_pvdi(data: bytes) -> tuple[float, str]:
+    """Find rekordbox's vocal detection tag (PVDI, in ANLZ*.2EX) and return (frames per second, levels).
+
+    Layout (big endian): 'PVDI', u32 header length, u32 tag length, u32 hop, u16 sample rate, u16 ?, u32 count,
+    then `count` bytes, each 0 (no vocal) … 4 (clear vocal)."""
+    import struct
+    if len(data) < 8:
+        return 0.0, ""
+    pos = struct.unpack(">I", data[4:8])[0]
+    while pos + 12 <= len(data):
+        tag = data[pos:pos + 4]
+        hl, ln = struct.unpack(">II", data[pos + 4:pos + 12])
+        if ln <= 0:
+            break
+        if tag == b"PVDI" and hl >= 24:
+            hop, sr = struct.unpack(">IH", data[pos + 12:pos + 18])
+            n = struct.unpack(">I", data[pos + 20:pos + 24])[0]
+            body = data[pos + hl:pos + hl + n]
+            if hop <= 0 or sr <= 0 or not body:
+                return 0.0, ""
+            return sr / hop, "".join(str(min(9, b)) for b in body)
+        pos += ln
+    return 0.0, ""
 
 
 def _norm(p: str | Path) -> str:
@@ -92,7 +121,15 @@ class RekordboxLibrary:
                 return None
             grid = None
             mood, phrases, end_beat = "", [], 0
+            vocals, vfps = "", 0.0
             for p, f in files.items():
+                if not vocals:
+                    try:
+                        ex2 = Path(str(p)).with_suffix(".2EX")
+                        if ex2.exists():
+                            vfps, vocals = parse_pvdi(ex2.read_bytes())
+                    except Exception as e:
+                        log.info("no vocal data for %s: %s", path, e)
                 types = [t.type for t in f.tags]
                 if str(p).upper().endswith(".DAT") and "PQTZ" in types and grid is None:
                     t = f.get_tag("PQTZ")
@@ -112,7 +149,7 @@ class RekordboxLibrary:
         if grid is None or len(grid[0]) < 8:
             return None
         return RBAnalysis(beat_times=grid[0], beat_numbers=grid[1], bpms=grid[2], key=key or "", mood=mood,
-                          phrases=phrases, end_beat=end_beat, content_id=cid)
+                          phrases=phrases, end_beat=end_beat, content_id=cid, vocals=vocals, vocal_fps=vfps)
 
 
 _lib: RekordboxLibrary | None = None

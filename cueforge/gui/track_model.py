@@ -7,8 +7,18 @@ from PySide6.QtGui import QColor, QFont
 from ..library import Track
 from . import theme
 
-COLUMNS = ["", "Title", "Artist", "BPM", "Key", "Energy", "Cues", "Time", "Analysis", "Status"]
-C_ICON, C_TITLE, C_ARTIST, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME, C_SOURCE, C_STATUS = range(len(COLUMNS))
+COLUMNS = ["", "Title", "Artist", "BPM", "Key", "Energy", "Cues", "Vocals in/out", "Time", "Analysis", "Status"]
+C_ICON, C_TITLE, C_ARTIST, C_BPM, C_KEY, C_ENERGY, C_CUES, C_VOX, C_TIME, C_SOURCE, C_STATUS = range(len(COLUMNS))
+
+
+def vox_text(t) -> str:
+    if not t.analyzed:
+        return ""
+    vin, vout = t.mix_vocals()
+    if vin is None and vout is None:
+        return ""
+    w = lambda v: "—" if v is None else ("🎤 Vox" if v else "Inst")  # noqa: E731
+    return f"{w(vin)} → {w(vout)}"
 
 STATUS_COLORS = {
     "Reviewed": theme.OK, "Edited": theme.ACCENT2, "Analyzed": theme.TEXT, "Check grid": theme.WARN,
@@ -78,6 +88,8 @@ class TrackModel(QAbstractTableModel):
                 return str(t.energy) if t.analyzed and t.energy else ""
             if c == C_CUES:
                 return f"{len(t.hot_cues())}" if t.analyzed else ""
+            if c == C_VOX:
+                return vox_text(t)
             if c == C_TIME:
                 d = t.duration
                 return f"{int(d // 60)}:{int(d % 60):02d}" if d else ""
@@ -96,6 +108,10 @@ class TrackModel(QAbstractTableModel):
                 return "Analyzed by CueForge (track not found in your rekordbox library)"
             if c == C_STATUS and t.error:
                 return t.error
+            if c == C_VOX:
+                return ("Vocals (rekordbox vocal detection) while mixing in (Mix In → chorus/drop) and while mixing out\n"
+                        "(Mix Out → Out). Pair a track that ends on vocals with one that starts instrumental.\n"
+                        "Shown in the Phrasing cue style for tracks rekordbox has analyzed.")
             if c == C_TITLE:
                 return str(t.path)
             if c == C_BPM and t.grid is not None:
@@ -113,8 +129,10 @@ class TrackModel(QAbstractTableModel):
                 return QColor(theme.MUTED)
             if c == C_SOURCE:
                 return QColor(theme.ACCENT2 if t.source == "rekordbox" else theme.MUTED)
+            if c == C_VOX:
+                return QColor("#4da3ff")
         elif role == Qt.TextAlignmentRole:
-            if c in (C_ICON, C_BPM, C_KEY, C_ENERGY, C_CUES, C_TIME, C_SOURCE):
+            if c in (C_ICON, C_BPM, C_KEY, C_ENERGY, C_CUES, C_VOX, C_TIME, C_SOURCE):
                 return int(Qt.AlignCenter)
             return int(Qt.AlignVCenter | Qt.AlignLeft)
         elif role == Qt.UserRole:  # sort key

@@ -18,7 +18,7 @@ from . import theme
 from .dialogs import AboutDialog, ExportDialog, ExportDoneDialog, SettingsDialog
 from .editor import TrackEditor
 from .player import Player
-from .track_model import (C_ARTIST, C_BPM, C_CUES, C_ENERGY, C_ICON, C_KEY, C_SOURCE, C_STATUS, C_TIME, C_TITLE,
+from .track_model import (C_ARTIST, C_BPM, C_CUES, C_VOX, C_ENERGY, C_ICON, C_KEY, C_SOURCE, C_STATUS, C_TIME, C_TITLE,
                           TrackFilter, TrackModel)
 from .workers import AnalysisManager, FolderLoader, ModelDownloader
 
@@ -65,7 +65,7 @@ class MainWindow(QMainWindow):
         hh.setHighlightSections(False)
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         hh.setSectionResizeMode(C_ARTIST, QHeaderView.Interactive)
-        for c, w in ((C_ICON, 26), (C_BPM, 70), (C_KEY, 82), (C_ENERGY, 62), (C_CUES, 50), (C_TIME, 58), (C_SOURCE, 86),
+        for c, w in ((C_ICON, 26), (C_BPM, 70), (C_KEY, 82), (C_ENERGY, 62), (C_CUES, 50), (C_VOX, 120), (C_TIME, 58), (C_SOURCE, 86),
                      (C_STATUS, 104)):
             hh.setSectionResizeMode(c, QHeaderView.Fixed)
             self.table.setColumnWidth(c, w)

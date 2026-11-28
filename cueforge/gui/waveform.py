@@ -21,6 +21,28 @@ def _fmt(t: float) -> str:
     return f"{int(t // 60)}:{t % 60:05.2f}"
 
 
+
+VOX_C = QColor("#4da3ff")
+
+
+def vocal_runs(track, t0: float, t1: float) -> list[tuple[float, float]]:
+    """Stretches in [t0, t1] where rekordbox detected vocals, as (start, end) seconds."""
+    vc = track.vocal_curve() if hasattr(track, "vocal_curve") else None
+    if vc is None:
+        return []
+    from ..library import VOCAL_LEVEL
+    t, lv = vc
+    on = lv >= VOCAL_LEVEL
+    m = (t >= t0 - 1) & (t <= t1 + 1)
+    if not m.any():
+        return []
+    idx = np.where(m)[0]
+    seg = on[idx]
+    d = np.diff(np.concatenate([[0], seg.astype(np.int8), [0]]))
+    starts, ends = np.where(d == 1)[0], np.where(d == -1)[0]
+    step = (t[1] - t[0]) if len(t) > 1 else 0.05
+    return [(float(t[idx[a]]), float(t[idx[b - 1]] + step)) for a, b in zip(starts, ends)]
+
 class _Base(QWidget):
     seekRequested = Signal(float)
 
@@ -103,6 +125,9 @@ class OverviewWaveform(_Base):
         # played region dim
         px = self.position / dur * w
         p.fillRect(QRectF(0, 0, px, wh), QColor(0, 0, 0, 90))
+        # vocals (rekordbox vocal detection): blue line along the bottom of the waveform
+        for a, b in vocal_runs(self.track, 0, dur):
+            p.fillRect(QRectF(a / dur * w, wh - 3, max(1.0, (b - a) / dur * w), 3), VOX_C)
         # sections strip
         g = self.track.grid
         for s in self.track.segments:
@@ -277,6 +302,10 @@ class DetailWaveform(_Base):
                 hh = vals[:, k] * scale * amp
                 xs_on = np.where(hh > 0.5)[0]
                 p.drawLines([QLineF(float(x), mid - hh[x], float(x), mid + hh[x]) for x in xs_on])
+        # vocals: blue line along the bottom, like rekordbox
+        for a, b in vocal_runs(t, t0, t1):
+            xa, xb = self._t2x(a), self._t2x(b)
+            p.fillRect(QRectF(xa, bottom - 4, max(1.0, xb - xa), 4), VOX_C)
         # outside track
         if t0 < 0:
             p.fillRect(QRectF(0, 0, self._t2x(0), h), QColor(0, 0, 0, 160))
