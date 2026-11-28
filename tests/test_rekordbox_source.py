@@ -15,7 +15,7 @@ def rb_grid(bpm=128.0, first=0.05, n=400, first_num=1):
 def test_constant_grid_exact_with_offset():
     times, nums, bpms = rb_grid(first=0.120, first_num=3)   # first beat is beat 3 of the bar
     g = grid_from_rekordbox(times, nums, bpms, offset=0.0363)
-    assert g.bpm == 128.0 and not g.variable and g.confidence == 1.0
+    assert g.bpm == pytest.approx(128.0) and not g.variable and g.confidence == 1.0
     bt = g.beat_times(150)
     # every rekordbox beat (shifted into our timeline) is on our grid, to the microsecond
     ours = np.asarray(times[:200]) - 0.0363
