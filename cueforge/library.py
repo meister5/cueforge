@@ -359,13 +359,13 @@ def place_loops(track: Track) -> None:
         f = track.vocal_fraction(t0, t1)
         if f is not None:
             sc += 1.0 * f
-        if loud is not None:
+        if loud is not None:   # near-silence only: a quiet intro is fine, ramps are caught by the riser term
             lv, med = loud
             seg = lv[int(max(0, t0) * WAVE_FPS):int(max(0, t1) * WAVE_FPS)]
             if len(seg):
                 r = float(seg.mean()) / max(med, 1e-6)
                 lo = float(np.percentile(seg, 10)) / max(med, 1e-6)
-                sc += 3.0 * max(0.0, 0.75 - r) + 2.0 * max(0.0, 0.4 - lo)
+                sc += 6.0 * max(0.0, 0.3 - r) + 4.0 * max(0.0, 0.12 - lo)
         if not (a_pref - 0.05 <= t0 and t1 <= b_pref + 0.05):
             sc += 0.15
         return sc
@@ -392,7 +392,15 @@ def place_loops(track: Track) -> None:
             start = mi.time if mi else (hot[0].time if hot else 0.0)
             inp = next((h for h in hot if h.time > start + 0.05 and h.kind != "mixin"), None)
             end = inp.time if inp else start + 2 * n * bl
-            set_loop(c, best(float(downs[0]), max(end, downs[0] + n * bl), n, start, end, start), n)
+            lo_t = min(float(beats[0]), start)
+            # never loop across the chorus/drop: if 4 bars don't fit before it, try 2 bars, then 1 bar
+            for m in (n, n // 2, n // 4):
+                if m >= 4 and lo_t + m * bl <= end + 0.05:
+                    break
+            else:
+                track.cues = [x for x in track.cues if x is not c]   # no room for a loop before the in point
+                continue
+            set_loop(c, best(lo_t, end, m, start, end, lo_t), m)
         else:
             out = next((h for h in hot if h.kind == "out"), None)
             if out is None:
