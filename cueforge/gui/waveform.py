@@ -117,6 +117,10 @@ class OverviewWaveform(_Base):
         for c in self.track.cues:
             x = c.time / dur * w
             col = QColor(c.color)
+            if c.is_loop:
+                lc = QColor(col)
+                lc.setAlpha(70)
+                p.fillRect(QRectF(x, 0, max(2.0, c.length / dur * w), wh), lc)
             p.setPen(QPen(col, 1))
             p.drawLine(QPointF(x, 0), QPointF(x, wh))
             if c.slot >= 0:
@@ -291,10 +295,17 @@ class DetailWaveform(_Base):
                 continue
             col = QColor(c.color)
             sel = c is self.selected_cue
+            if c.is_loop:
+                x2 = self._t2x(c.end)
+                lc = QColor(col)
+                lc.setAlpha(55)
+                p.fillRect(QRectF(x, top, max(1.0, x2 - x), bottom - top), lc)
+                p.setPen(QPen(col, 1.2, Qt.DashLine))
+                p.drawLine(QPointF(x2, top), QPointF(x2, bottom))
             p.setPen(QPen(col, 2 if sel else 1.2))
             p.drawLine(QPointF(x, top), QPointF(x, bottom))
             if c.slot >= 0:
-                label = f"{SLOT_LETTERS[c.slot]}  {c.name}"
+                label = f"{SLOT_LETTERS[c.slot]}  {'↻ ' if c.is_loop else ''}{c.name}"
                 tw = p.fontMetrics().horizontalAdvance(label) + 10
                 r = QRectF(x, 0, tw, self.FLAG_H)
                 self._flags.append((QRectF(r), c))

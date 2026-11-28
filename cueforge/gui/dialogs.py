@@ -306,8 +306,11 @@ class SettingsDialog(QDialog):
         self.rows = {}
         names = {"intro": "Intro (track start)", "drop": "Drop (beat comes in)", "break": "Breakdown",
                  "build": "Build-up / rekordbox “Up”", "outro": "Outro / mix out", "verse": "Verse (pop / hip-hop)",
-                 "chorus": "Chorus (pop / hip-hop)", "bridge": "Bridge (pop / hip-hop)", "custom": "Manual cue"}
-        order = ["intro", "drop", "break", "build", "outro", "verse", "chorus", "bridge", "custom"]
+                 "chorus": "Chorus (pop / hip-hop)", "bridge": "Bridge (pop / hip-hop)", "custom": "Manual cue",
+                 "mixin": "Phrasing: start mixing in", "mixout": "Phrasing: start mixing out",
+                 "out": "Phrasing: fully out", "loop": "Phrasing: loop"}
+        order = ["intro", "drop", "break", "build", "outro", "verse", "chorus", "bridge", "custom",
+                 "mixin", "mixout", "out", "loop"]
         for r, k in enumerate(order, start=1):
             cfg = {**DEFAULT_CUE_TYPES[k], **settings.cue_types.get(k, {})}
             le = QLineEdit(cfg["label"])
@@ -324,13 +327,32 @@ class SettingsDialog(QDialog):
         self.minbars.setRange(2, 32)
         self.minbars.setValue(settings.min_section_bars)
         self.minbars.setSuffix(" bars")
-        gl.addWidget(self.build, 10, 0, 1, 3)
-        gl.addWidget(self.numbers, 11, 0, 1, 3)
+        gl.addWidget(self.build, 20, 0, 1, 3)
+        gl.addWidget(self.numbers, 21, 0, 1, 3)
         h = QHBoxLayout()
         h.addWidget(QLabel("Shortest section that gets a cue"))
         h.addWidget(self.minbars)
         h.addStretch(1)
-        gl.addLayout(h, 12, 0, 1, 3)
+        gl.addLayout(h, 22, 0, 1, 3)
+        self.lead = QSpinBox()
+        self.lead.setRange(1, 32)
+        self.lead.setValue(settings.lead_bars)
+        self.lead.setSuffix(" bars")
+        self.lead.setToolTip("Phrasing style: Mix In sits this far before the chorus/drop, Mix Out this far before Out")
+        self.loopbars = QSpinBox()
+        self.loopbars.setRange(0, 16)
+        self.loopbars.setValue(settings.loop_bars)
+        self.loopbars.setSpecialValueText("off")
+        self.loopbars.setSuffix(" bars")
+        self.loopbars.setToolTip("Phrasing style: length of the intro loop and the out loop (off = no loops)")
+        h2 = QHBoxLayout()
+        h2.addWidget(QLabel("Phrasing: mix over"))
+        h2.addWidget(self.lead)
+        h2.addSpacing(12)
+        h2.addWidget(QLabel("loops"))
+        h2.addWidget(self.loopbars)
+        h2.addStretch(1)
+        gl.addLayout(h2, 23, 0, 1, 3)
         lay.addWidget(g1)
 
         g2 = QGroupBox("Analysis")
@@ -383,6 +405,8 @@ class SettingsDialog(QDialog):
         self.bmin.setValue(85)
         self.bmax.setValue(175)
         self.use_rb.setChecked(True)
+        self.lead.setValue(8)
+        self.loopbars.setValue(4)
 
     def _ok(self):
         s = self.s
@@ -391,6 +415,8 @@ class SettingsDialog(QDialog):
         s.include_build = self.build.isChecked()
         s.number_repeats = self.numbers.isChecked()
         s.min_section_bars = self.minbars.value()
+        s.lead_bars = self.lead.value()
+        s.loop_bars = self.loopbars.value()
         lo, hi = sorted((self.bmin.value(), self.bmax.value()))
         if hi - lo < 20:
             hi = lo + 20

@@ -24,6 +24,16 @@ DEFAULT_CUE_TYPES = {
     "chorus": {"label": "Chorus", "color": COLORS["red"]},
     "bridge": {"label": "Bridge", "color": COLORS["purple"]},
     "custom": {"label": "Cue", "color": COLORS["pink"]},
+    # Phrasing profile
+    "mixin": {"label": "Mix In", "color": COLORS["green"]},
+    "mixout": {"label": "Mix Out", "color": COLORS["yellow"]},
+    "out": {"label": "Out", "color": COLORS["orange"]},
+    "loop": {"label": "Loop", "color": COLORS["aqua"]},
+}
+
+PROFILES = {
+    "standard": "Standard: a hot cue on every section (Intro, Verse, Chorus, Drop, Outro …)",
+    "phrasing": "Phrasing: Mix In → (8 bars) → Chorus/Drop, Mix Out → (8 bars) → Out, plus loops",
 }
 
 SLOT_LETTERS = "ABCDEFGH"
@@ -36,14 +46,26 @@ class Cue:
     color: str
     kind: str = "custom"
     slot: int = -1          # 0..7 = hot cue A..H, -1 = memory cue only
+    length: float = 0.0     # > 0: a loop of this many seconds starting at `time`
+
+    @property
+    def is_loop(self) -> bool:
+        return self.length > 0
+
+    @property
+    def end(self) -> float:
+        return self.time + self.length
 
     def to_dict(self) -> dict:
-        return {"time": round(self.time, 4), "name": self.name, "color": self.color, "kind": self.kind, "slot": self.slot}
+        d = {"time": round(self.time, 4), "name": self.name, "color": self.color, "kind": self.kind, "slot": self.slot}
+        if self.length > 0:
+            d["length"] = round(self.length, 4)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Cue":
         return cls(time=float(d["time"]), name=str(d.get("name", "")), color=str(d.get("color", COLORS["pink"])),
-                   kind=str(d.get("kind", "custom")), slot=int(d.get("slot", -1)))
+                   kind=str(d.get("kind", "custom")), slot=int(d.get("slot", -1)), length=float(d.get("length", 0.0)))
 
 
 @dataclass
@@ -63,6 +85,9 @@ class CueSettings:
     number_repeats: bool = True      # "Drop 2", "Break 2"
     min_section_bars: int = 4
     outro_fallback_bars: int = 16
+    profile: str = "standard"        # see PROFILES
+    lead_bars: int = 8               # phrasing: how far before the in/out point the mix starts
+    loop_bars: int = 4               # phrasing: length of the auto loops (0 = no loops)
 
 
 def bar_features(struct: np.ndarray, grid: Grid, duration: float) -> np.ndarray:
@@ -185,6 +210,8 @@ def generate_cues(segments: list[Segment], grid: Grid, duration: float, settings
         if 0 <= t < duration:
             cues.append(Cue(time=round(t, 4), name=label, color=T.get(kind, T["custom"])["color"], kind=kind))
     assign_slots(cues)
+    if st.profile == "phrasing":
+        cues = phrasing_cues(cues, list(grid.beat_times(duration)), duration, st)
     return cues
 
 
@@ -265,4 +292,101 @@ def cues_from_phrases(phrases: list[tuple[int, str]], mood: str, beat_times: lis
             label = f"{label} {counts[kind]}"
         cues.append(Cue(time=round(t, 4), name=label, color=cfg["color"], kind=kind))
     assign_slots(cues)
+    if st.profile == "phrasing":
+        cues = phrasing_cues(cues, list(beat_times), duration, st)
     return segs, cues
+
+
+MAIN_KINDS = ("chorus", "drop")
+
+
+def _nearest_beat(beats: list[float], t: float) -> int:
+    i = int(np.searchsorted(beats, t))
+    if i <= 0:
+        return 0
+    if i >= len(beats):
+        return len(beats) - 1
+    return i if abs(beats[i] - t) < abs(beats[i - 1] - t) else i - 1
+
+
+def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, settings: CueSettings) -> list[Cue]:
+    """Turn section cues into a mixing layout (the "8 bars before" method).
+
+    Hot cues:  A Mix In   – start bringing the track in (lead_bars before the in point)
+               B Chorus/Drop – the in point: the track should be fully in here
+               C Mix Out  – start bringing the next track in (lead_bars before the out point)
+               D Out      – the track should be fully out here
+               E Loop     – loop_bars loop at the start (extends the intro while mixing in)
+               F Out Loop – loop_bars loop at the out point (extends the tail while mixing out)
+               G, H       – the next choruses/drops, for jumping around
+    Every section stays as a memory cue, so the structure is still visible."""
+    T = settings.cue_types
+    beats = [b for b in beats if b < duration]
+    secs = sorted(sections, key=lambda c: c.time)
+    if len(beats) < 16 or not secs:
+        return sections
+    lead = max(1, int(settings.lead_bars)) * 4
+
+    def at(i: int) -> float:
+        return round(beats[max(0, min(i, len(beats) - 1))], 4)
+
+    def mk(kind: str, i: int, name: str | None = None, color: str | None = None, loop_beats: int = 0) -> Cue:
+        cfg = T.get(kind, T["custom"])
+        t = at(i)
+        length = 0.0
+        if loop_beats and i + loop_beats < len(beats):
+            length = round(beats[i + loop_beats] - beats[i], 4)
+        return Cue(time=t, name=name or cfg["label"], color=color or cfg["color"], kind=kind, length=length)
+
+    first = _nearest_beat(beats, secs[0].time)
+    mains = [c for c in secs if c.kind in MAIN_KINDS]
+    # in point: the first chorus/drop; otherwise the first section after the intro
+    target = mains[0] if mains else next((c for c in secs if c.kind not in ("intro", "outro")), None)
+    hot: list[Cue] = []
+    in_i = None
+    if target is not None:
+        in_i = _nearest_beat(beats, target.time)
+        in_name = T.get(target.kind, T["custom"])["label"]
+        mix_in = max(first, in_i - lead)
+        if mix_in < in_i:
+            hot.append(mk("mixin", mix_in))
+        hot.append(mk(target.kind, in_i, name=in_name, color=target.color))
+    # out point: where the outro starts; else the end of the last chorus/drop; else lead bars before the end
+    outro = next((c for c in secs if c.kind == "outro" and (in_i is None or c.time > beats[in_i])), None)
+    if outro is not None:
+        out_i = _nearest_beat(beats, outro.time)
+    else:
+        after = [c for c in secs if mains and c.time > mains[-1].time]
+        out_i = _nearest_beat(beats, after[0].time) if after else len(beats) - 1 - lead
+        out_i -= (out_i - first) % 4   # on a downbeat
+    earliest = (in_i + 16) if in_i is not None else first + lead   # mix out at least 4 bars after the in point
+    if out_i > earliest:
+        mix_out = max(earliest, out_i - lead)
+        if mix_out < out_i:
+            hot.append(mk("mixout", mix_out))
+        hot.append(mk("out", out_i))
+    else:
+        out_i = None
+    lb = max(0, int(settings.loop_bars)) * 4
+    if lb:
+        hot.append(mk("loop", first, loop_beats=lb))
+        if out_i is not None and out_i + lb < len(beats):
+            hot.append(mk("loop", out_i, name=f"{T['out']['label']} Loop", loop_beats=lb))
+    # remaining pads: later choruses/drops
+    used = {c.time for c in hot if not c.is_loop}
+    for c in mains[1:]:
+        if len(hot) >= 8:
+            break
+        if round(c.time, 4) not in used and all(abs(c.time - u) > 0.05 for u in used):
+            hot.append(Cue(time=c.time, name=c.name, color=c.color, kind=c.kind))
+            used.add(c.time)
+    hot = hot[:8]
+    for i, c in enumerate(hot):
+        c.slot = i
+    # sections as memory cues (skip ones a hot cue already marks)
+    mem = []
+    for c in secs:
+        if any(abs(c.time - h.time) < 0.05 and not h.is_loop for h in hot):
+            continue
+        mem.append(Cue(time=c.time, name=c.name, color=c.color, kind=c.kind))
+    return hot + mem

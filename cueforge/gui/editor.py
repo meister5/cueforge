@@ -46,7 +46,8 @@ class PadButton(QPushButton):
                                f" border-radius: 7px; font-weight: 600; }} QPushButton:hover {{ border-color: {theme.MUTED}; }}")
         else:
             fg = _contrast(cue.color)
-            name = cue.name if len(cue.name) <= 14 else cue.name[:13] + "…"
+            nm = ("↻ " if cue.is_loop else "") + cue.name
+            name = nm if len(nm) <= 14 else nm[:13] + "…"
             self.setText(f"{L}\n{name}")
             self.setToolTip(f"{L}: {cue.name} @ {_fmt(cue.time)} — click to play from here ({self.slot + 1}), right-click for options")
             self.setStyleSheet(f"QPushButton {{ background: {cue.color}; color: {fg}; border: 1px solid #000; border-radius: 7px;"
@@ -278,6 +279,7 @@ class TrackEditor(QWidget):
 
     # ---- track ----
     def set_track(self, t: Track | None, locked: bool = False) -> None:
+        self._loop = None
         same = t is self.track
         self.track = t
         self.locked = locked
@@ -365,7 +367,7 @@ class TrackEditor(QWidget):
             pad.setBackground(QColor(c.color))
             pad.setForeground(QColor(_contrast(c.color)))
             pad.setData(Qt.UserRole, id(c))
-            name = QTableWidgetItem(c.name)
+            name = QTableWidgetItem(c.name + (f"  (loop {c.length / (60.0 / t.bpm) / 4:.0f} bars)" if c.is_loop and t.bpm else ""))
             tm = QTableWidgetItem(_fmt(c.time))
             if len(bars):
                 b = (c.time - bars[0]) / ((bars[1] - bars[0]) if len(bars) > 1 else 1)
@@ -412,12 +414,17 @@ class TrackEditor(QWidget):
             return
         d = self.track.duration or 0
         t = float(np.clip(t, 0, max(0.0, d - 0.01))) if d else max(0.0, t)
+        self._loop = None
         self.player.seek(t)
         self.update_position(t)
 
     def update_position(self, pos: float | None = None):
         if pos is None:
             pos = self.player.position()
+        lp = getattr(self, "_loop", None)
+        if lp is not None and self.player.playing and pos >= lp.end - 0.01:
+            pos = lp.time + max(0.0, pos - lp.end) % max(lp.length, 0.05)
+            self.player.seek(pos)
         if self.track and self.track.duration:
             pos = min(pos, self.track.duration)
         self.detail.set_position(pos)
@@ -481,9 +488,20 @@ class TrackEditor(QWidget):
             self.set_hot_cue(slot)
         else:
             self.detail.selected_cue = c
-            self.player.play_from(c.time)
-            self.update_position(c.time)
+            self._start_cue(c)
             self._fill_cue_table()
+
+    def _start_cue(self, c: Cue):
+        """Play from a cue; a loop pad toggles looping (press it again to let the track run on)."""
+        if c.is_loop and getattr(self, "_loop", None) is c and self.player.playing:
+            self._loop = None
+            self.message.emit("Loop off")
+            return
+        self.player.play_from(c.time)
+        self._loop = c if c.is_loop else None
+        self.update_position(c.time)
+        if c.is_loop:
+            self.message.emit(f"Looping {c.name} — press the pad again to exit the loop")
 
     def jump_to_slot(self, slot: int):
         if self.track is None or not self.track.analyzed:
@@ -491,8 +509,7 @@ class TrackEditor(QWidget):
         c = self.track.cue_in_slot(slot)
         if c is not None:
             self.detail.selected_cue = c
-            self.player.play_from(c.time)
-            self.update_position(c.time)
+            self._start_cue(c)
             self._fill_cue_table()
 
     def set_hot_cue(self, slot: int, time: float | None = None):
@@ -775,9 +792,43 @@ class TrackEditor(QWidget):
             m.addAction("Rename / edit…", lambda: self.edit_cue(c))
             self._color_menu(m, c)
             m.addAction("Make memory cue only", lambda: self._to_memory(c))
+            self._loop_menu(m, c)
             m.addSeparator()
             m.addAction("Delete", lambda: self.delete_cue(c))
         m.exec(self.pads[slot].mapToGlobal(self.pads[slot].rect().bottomLeft()))
+
+    def _loop_menu(self, m: QMenu, c: Cue):
+        t = self.track
+        if not (t and t.grid):
+            return
+        sub = m.addMenu("Loop")
+        for bars in (1, 2, 4, 8, 16):
+            a = sub.addAction(f"{bars} bar{'s' if bars > 1 else ''}", lambda b=bars: self._set_loop(c, b))
+            a.setCheckable(True)
+            a.setChecked(c.is_loop and abs(c.length - self._bars_len(c.time, bars)) < 0.02)
+        if c.is_loop:
+            sub.addSeparator()
+            sub.addAction("No loop (plain cue)", lambda: self._set_loop(c, 0))
+
+    def _bars_len(self, start: float, bars: int) -> float:
+        t = self.track
+        bt = t.grid.beat_times(t.duration)
+        i = int(np.argmin(np.abs(bt - start))) if len(bt) else 0
+        j = i + bars * 4
+        if len(bt) and j < len(bt) and abs(bt[i] - start) < 0.05:
+            return float(bt[j] - bt[i])
+        return bars * 4 * 60.0 / t.grid.bpm
+
+    def _set_loop(self, c: Cue, bars: int):
+        if not self._editable():
+            return
+        self.track.checkpoint()
+        c.length = round(self._bars_len(c.time, bars), 4) if bars else 0.0
+        if getattr(self, "_loop", None) is c and not c.is_loop:
+            self._loop = None
+        self.detail.invalidate()
+        self.overview.invalidate()
+        self._commit(f"{c.name}: {bars}-bar loop" if bars else f"{c.name}: loop removed")
 
     def _to_memory(self, c: Cue):
         if self._editable():
@@ -795,6 +846,7 @@ class TrackEditor(QWidget):
             self._color_menu(m, c)
             if c.slot >= 0:
                 m.addAction("Make memory cue only", lambda: self._to_memory(c))
+            self._loop_menu(m, c)
             m.addAction("Delete cue", lambda: self.delete_cue(c))
             m.addSeparator()
         free = self.first_free_slot()

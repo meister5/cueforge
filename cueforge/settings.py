@@ -27,6 +27,9 @@ class AppSettings:
     include_build: bool = False
     number_repeats: bool = True
     min_section_bars: int = 4
+    cue_profile: str = "standard"    # "standard" | "phrasing"
+    lead_bars: int = 8
+    loop_bars: int = 4
     snap_to_beat: bool = True
     use_rekordbox: bool = True       # take grid/BPM/key/phrases from the local rekordbox library when available
     export_path: str = ""
@@ -50,7 +53,9 @@ class AppSettings:
             if k in types and isinstance(v, dict):
                 types[k].update({kk: vv for kk, vv in v.items() if kk in ("label", "color")})
         return CueSettings(cue_types=types, include_build=self.include_build, number_repeats=self.number_repeats,
-                           min_section_bars=max(2, int(self.min_section_bars)))
+                           min_section_bars=max(2, int(self.min_section_bars)),
+                           profile=self.cue_profile if self.cue_profile in ("standard", "phrasing") else "standard",
+                           lead_bars=max(1, min(32, int(self.lead_bars))), loop_bars=max(0, min(16, int(self.loop_bars))))
 
     def export_options(self, playlist_name: str, existing: dict | None = None) -> ExportOptions:
         return ExportOptions(playlist_name=playlist_name, existing=existing, hot_cues=self.export_hot_cues,

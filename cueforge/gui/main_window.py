@@ -185,6 +185,16 @@ class MainWindow(QMainWindow):
         self.act_export.triggered.connect(self.export_dialog)
         tb.addAction(self.act_export)
 
+        self.profile = QComboBox()
+        self.profile.addItem("Cues: Standard", "standard")
+        self.profile.addItem("Cues: Phrasing", "phrasing")
+        self.profile.setToolTip("Standard: a hot cue on every section (Intro, Verse, Chorus, Drop, Outro)\n"
+                                "Phrasing: A Mix In → B Chorus/Drop (8 bars later), C Mix Out → D Out (8 bars later),\n"
+                                "E intro loop, F out loop, G–H later choruses/drops. Sections stay as memory cues.")
+        self.profile.setCurrentIndex(max(0, self.profile.findData(self.settings.cue_profile)))
+        self.profile.currentIndexChanged.connect(self._on_profile)
+        tb.addWidget(self.profile)
+
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
@@ -514,11 +524,48 @@ class MainWindow(QMainWindow):
         self.settings.save()
         ExportDoneDialog(path, name, len(chosen), self.settings.rekordbox_collection_xml if existing is not None else "", self).exec()
 
+    def _on_profile(self, i: int):
+        prof = self.profile.itemData(i)
+        if prof == self.settings.cue_profile:
+            return
+        self.settings.cue_profile = prof
+        self.settings.save()
+        self.reapply_cue_style()
+
+    def reapply_cue_style(self):
+        """Re-place cues on every analyzed track the user hasn't edited by hand (undo still works per track)."""
+        cs = self.settings.cue_settings()
+        done = kept = 0
+        for t in self.model.tracks:
+            if not t.analyzed or self.analysis.is_queued(t):
+                continue
+            if t.edited or t.reviewed:
+                kept += 1
+                continue
+            try:
+                t.checkpoint()
+                t.regenerate_cues(cs)
+                t.save()
+                self.model.refresh_track(t)
+                done += 1
+            except Exception:
+                pass
+        self.editor.refresh()
+        self._update_counts()
+        msg = f"Cues re-placed on {done} track{'s' if done != 1 else ''}"
+        if kept:
+            msg += f"; {kept} edited/reviewed track{'s' if kept != 1 else ''} kept their cues (use ↻ Re-detect cues on those)"
+        self.statusBar().showMessage(msg, 8000)
+
     def settings_dialog(self):
         before = self.settings.use_rekordbox
+        style_before = (self.settings.lead_bars, self.settings.loop_bars, self.settings.cue_types)
         if SettingsDialog(self.settings, self).exec():
             self.settings.save()
             self.statusBar().showMessage("Settings saved", 3000)
+            if (self.settings.cue_profile == "phrasing"
+                    and style_before != (self.settings.lead_bars, self.settings.loop_bars, self.settings.cue_types)):
+                self.reapply_cue_style()
             if before != self.settings.use_rekordbox and self.model.tracks:
                 QMessageBox.information(self, APP_NAME, "Analysis source changed. Use Analyze ▾ → Re-analyze to apply it "
                                         "to tracks that are already analyzed.")

@@ -1,0 +1,89 @@
+import numpy as np
+
+from cueforge.structure import CueSettings, Cue, cues_from_phrases, phrasing_cues
+
+
+def beats(n=600, bpm=120.0, t0=0.0):
+    return list(t0 + np.arange(n) * 60.0 / bpm)
+
+
+def pop_song(st):
+    # rekordbox mid-mood phrases: Intro 1, Verse 17, Chorus 49, Verse 81, Chorus 113, Bridge 145, Chorus 177, Outro 241
+    phr = [(1, "Intro"), (17, "Verse 1"), (49, "Chorus"), (81, "Verse 2"), (113, "Chorus"), (145, "Bridge"),
+           (177, "Chorus"), (241, "Outro")]
+    b = beats(300)
+    return b, cues_from_phrases(phr, "mid", b, 0, b[-1] + 0.5, st)[1]
+
+
+def test_phrasing_layout_pop():
+    st = CueSettings(profile="phrasing")
+    b, cues = pop_song(st)
+    hot = {c.slot: c for c in cues if c.slot >= 0}
+    # A Mix In = 8 bars (32 beats) before the first chorus (beat 49 -> index 48 -> mix in index 16)
+    assert hot[0].kind == "mixin" and abs(hot[0].time - b[16]) < 1e-3
+    assert hot[1].kind == "chorus" and abs(hot[1].time - b[48]) < 1e-3
+    # C Mix Out = 8 bars before the outro (beat 241 -> idx 240 -> 208); D Out = outro
+    assert hot[2].kind == "mixout" and abs(hot[2].time - b[208]) < 1e-3
+    assert hot[3].kind == "out" and abs(hot[3].time - b[240]) < 1e-3
+    # E intro loop, 4 bars; F out loop, 4 bars
+    assert hot[4].is_loop and abs(hot[4].time - b[0]) < 1e-3 and abs(hot[4].length - 8.0) < 1e-3
+    assert hot[5].is_loop and abs(hot[5].time - b[240]) < 1e-3
+    # G, H later choruses
+    assert hot[6].kind == "chorus" and abs(hot[6].time - b[112]) < 1e-3
+    assert hot[7].kind == "chorus" and abs(hot[7].time - b[176]) < 1e-3
+    # sections remain as memory cues, but not duplicated where a hot cue already sits
+    mem = [c for c in cues if c.slot < 0]
+    assert any(c.kind == "verse" for c in mem) and any(c.kind == "bridge" for c in mem)
+    assert not any(abs(c.time - b[48]) < 1e-3 for c in mem)
+
+
+def test_phrasing_lead_bars_and_no_loops():
+    st = CueSettings(profile="phrasing", lead_bars=4, loop_bars=0)
+    b, cues = pop_song(st)
+    hot = {c.slot: c for c in cues if c.slot >= 0}
+    assert abs(hot[0].time - b[48 - 16]) < 1e-3
+    assert not any(c.is_loop for c in cues)
+
+
+def test_phrasing_without_outro_uses_end_of_last_chorus():
+    st = CueSettings(profile="phrasing", loop_bars=0)
+    phr = [(1, "Intro"), (33, "Chorus"), (65, "Verse 1"), (97, "Chorus"), (161, "Bridge")]
+    b = beats(240)
+    cues = cues_from_phrases(phr, "mid", b, 0, b[-1] + 0.5, st)[1]
+    out = next(c for c in cues if c.kind == "out")
+    assert abs(out.time - b[160]) < 1e-3   # the bridge after the last chorus
+    mo = next(c for c in cues if c.kind == "mixout")
+    assert abs(mo.time - b[128]) < 1e-3
+
+
+def test_phrasing_early_chorus_clamps_mix_in():
+    st = CueSettings(profile="phrasing")
+    secs = [Cue(0.0, "Intro", "#fff", "intro"), Cue(8.0, "Drop", "#f00", "drop"), Cue(120.0, "Outro", "#f80", "outro")]
+    cues = phrasing_cues(secs, beats(400), 200.0, st)
+    hot = sorted([c for c in cues if c.slot >= 0], key=lambda c: c.slot)
+    assert hot[0].kind == "mixin" and hot[0].time == 0.0   # can't go 8 bars before 8 s
+    assert hot[1].kind == "drop" and abs(hot[1].time - 8.0) < 1e-3
+
+
+def test_standard_profile_unchanged():
+    b, cues = pop_song(CueSettings())
+    assert not any(c.kind in ("mixin", "mixout", "out", "loop") for c in cues)
+
+
+def test_loop_exported_as_type4(tmp_path):
+    from cueforge.rekordbox_xml import export, read_xml
+    from tests.test_xml import make_track
+    t = make_track(tmp_path, name="a.mp3")
+    t.cues = [Cue(1.0, "Loop", "#19DAF0", "loop", slot=4, length=7.68), Cue(2.0, "Mix In", "#28E214", "mixin", slot=0)]
+    out = export([t], tmp_path / "x.xml")
+    marks = read_xml(out)[0]["marks"]
+    loop = next(m for m in marks if m["Num"] == "4")
+    assert loop["Type"] == "4" and abs(float(loop["End"]) - float(loop["Start"]) - 7.68) < 1e-3
+    cue = next(m for m in marks if m["Num"] == "0")
+    assert cue["Type"] == "0" and "End" not in cue
+
+
+def test_cue_dict_roundtrip_keeps_loop():
+    c = Cue(1.5, "Loop", "#fff", "loop", slot=4, length=8.0)
+    assert Cue.from_dict(c.to_dict()).length == 8.0
+    assert "length" not in Cue(1.5, "x", "#fff").to_dict()
