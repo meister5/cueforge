@@ -48,13 +48,13 @@ jobs:
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path dist/CueForge -DestinationPath CueForge-windows.zip
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: CueForge-windows
           path: CueForge-windows.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: CueForge-windows.zip
           generate_release_notes: true
