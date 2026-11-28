@@ -131,7 +131,7 @@ def test_protect_existing_rekordbox_cues(tmp_path):
     from cueforge.rekordbox_xml import read_rekordbox_collection
     t = make_track(tmp_path)  # ours: A Intro, B Drop 1, memory at 30.0
     rb = _rb_collection(tmp_path, t, [
-        {"Name": "my drop", "Type": "0", "Start": "7.700", "Num": "1", "Red": "1", "Green": "2", "Blue": "3"},
+        {"Name": "my drop", "Type": "0", "Start": "20.000", "Num": "1", "Red": "1", "Green": "2", "Blue": "3"},
         {"Name": "", "Type": "4", "Start": "60.000", "End": "62.000", "Num": "-1"},
         {"Name": "", "Type": "0", "Start": "30.010", "Num": "-1"},
     ], comment="banger")
@@ -140,7 +140,7 @@ def test_protect_existing_rekordbox_cues(tmp_path):
     tr = ET.parse(out).getroot().find("COLLECTION/TRACK")
     marks = tr.findall("POSITION_MARK")
     hot = {m.get("Num"): m for m in marks if m.get("Num") != "-1"}
-    assert hot["1"].get("Name") == "my drop" and hot["1"].get("Start") == "7.700"   # DJ's pad B kept exactly
+    assert hot["1"].get("Name") == "my drop" and hot["1"].get("Start") == "20.000"   # DJ's pad B kept exactly
     assert hot["0"].get("Name") == "Intro"                                          # our A still added
     assert hot["2"].get("Name") == "Drop 1"                                         # our B moved to free pad C
     assert any(m.get("Type") == "4" and m.get("End") == "62.000" for m in marks)    # loop kept
