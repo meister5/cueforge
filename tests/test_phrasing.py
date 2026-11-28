@@ -71,9 +71,13 @@ def test_standard_profile_unchanged():
 
 
 def test_loop_exported_as_type4(tmp_path):
+    from cueforge.grid import Grid
+    from cueforge.library import Track
     from cueforge.rekordbox_xml import export, read_xml
-    from tests.test_xml import make_track
-    t = make_track(tmp_path, name="a.mp3")
+    p = tmp_path / "a.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 200.0, Grid(bpm=125.0, anchor=0.0), True
     t.cues = [Cue(1.0, "Loop", "#19DAF0", "loop", slot=4, length=7.68), Cue(2.0, "Mix In", "#28E214", "mixin", slot=0)]
     out = export([t], tmp_path / "x.xml")
     marks = read_xml(out)[0]["marks"]
