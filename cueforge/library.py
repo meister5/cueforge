@@ -356,7 +356,7 @@ def place_loops(track: Track) -> None:
 
     def fill_score(i: int, n: int) -> float:
         """How much the loop's last bar differs from its other bars (a fill / transition), ~1 = typical."""
-        if F is None or n < 8 or i + n > len(F):
+        if F is None or n < 8 or n % 4 or i + n > len(F):
             return 0.0
         bars = F[i:i + n].reshape(n // 4, 4, -1).mean(1)
         d_last = float(np.abs(bars[-1] - bars[:-1].mean(0)).mean())
@@ -424,7 +424,7 @@ def place_loops(track: Track) -> None:
         c.time, c.length = round(float(beats[i]), 4), round(float(beats[j] - beats[i]), 4)
 
     for k, c in enumerate(loops):
-        n = max(4, int(round(c.length / bl))) if bl > 0 else 16
+        n = max(4, 4 * int(round(c.length / bl / 4))) if bl > 0 else 16   # whole bars
         if k == 0:
             mi = next((h for h in hot if h.kind == "mixin"), None)
             start = mi.time if mi else (hot[0].time if hot else 0.0)
@@ -432,7 +432,7 @@ def place_loops(track: Track) -> None:
             end = inp.time if inp else start + 2 * n * bl
             lo_t = min(float(beats[0]), start)
             # never loop across the chorus/drop: if 4 bars don't fit before it, try 2 bars, then 1 bar
-            for m in (n, n // 2, n // 4):
+            for m in (n, 4 * (n // 8), 4):
                 if m >= 4 and lo_t + m * bl <= end + 0.05:
                     break
             else:
