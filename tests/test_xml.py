@@ -175,3 +175,21 @@ def test_reexport_updates_our_own_cues(tmp_path):
     assert hot["1"].get("Start") == "9.000" and hot["1"].get("Name") == "Drop 1"
     assert hot["7"].get("Name") == "mine"
     assert len([m for m in tr.findall("POSITION_MARK") if m.get("Num") == "1"]) == 1
+
+
+def test_protected_pads_never_double_booked(tmp_path):
+    from cueforge.rekordbox_xml import read_rekordbox_collection
+    t = make_track(tmp_path)
+    t.cues = [Cue(float(i * 10), f"c{i}", "#E62828", "drop" if i % 2 else "break", i) for i in range(8)]
+    t.cues[0].kind = "intro"
+    rb = _rb_collection(tmp_path, t, [{"Name": "a", "Type": "0", "Start": "1.000", "Num": "0"},
+                                      {"Name": "b", "Type": "0", "Start": "2.000", "Num": "1"},
+                                      {"Name": "loop", "Type": "4", "Start": "3.000", "End": "4.000", "Num": "5"}])
+    out = export([t], tmp_path / "x.xml", ExportOptions(existing=read_rekordbox_collection(rb), memory_cues=False))
+    nums = [m.get("Num") for m in ET.parse(out).getroot().find("COLLECTION/TRACK").findall("POSITION_MARK")]
+    assert sorted(nums) == [str(i) for i in range(8)]          # every pad used exactly once
+    names = {m.get("Num"): m.get("Name") for m in ET.parse(out).getroot().find("COLLECTION/TRACK").findall("POSITION_MARK")}
+    assert names["0"] == "a" and names["1"] == "b" and names["5"] == "loop"
+    ours = [names[k] for k in ("2", "3", "4", "6", "7")]
+    assert ours == sorted(ours, key=lambda n: int(n[1:]))      # ours keep time order
+    assert "c0" in ours                                         # intro kept by priority

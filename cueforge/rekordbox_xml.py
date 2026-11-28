@@ -178,16 +178,16 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
                 ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{st:.3f}", Num="-1",
                               Red=str(r), Green=str(gg), Blue=str(b))
         if opts.hot_cues:
-            free = [i for i in range(8) if i not in kept_slots]
-            for c in sorted((c for c in cues if 0 <= c.slot <= 7), key=lambda c: c.slot):
-                if c.slot in kept_slots:
-                    if not free:
-                        continue
-                    slot = free.pop(0)
-                else:
-                    slot = c.slot
-                    if slot in free:
-                        free.remove(slot)
+            ours = [c for c in cues if 0 <= c.slot <= 7]
+            if kept_slots:
+                # DJ already uses some pads: ours go to the free pads, in time order, most important first if short
+                free = [i for i in range(8) if i not in kept_slots]
+                prio = {"intro": 0, "drop": 1, "outro": 2, "break": 3, "build": 4, "custom": 1}
+                chosen = sorted(sorted(ours, key=lambda c: (prio.get(c.kind, 5), c.time))[:len(free)], key=lambda c: c.time)
+                placed = list(zip(free, chosen))
+            else:
+                placed = [(c.slot, c) for c in ours]
+            for slot, c in sorted(placed, key=lambda x: x[0]):
                 r, gg, b = _rgb(c.color)
                 ET.SubElement(el, "POSITION_MARK", Name=c.name, Type="0", Start=f"{c.time + off:.3f}", Num=str(slot),
                               Red=str(r), Green=str(gg), Blue=str(b))
