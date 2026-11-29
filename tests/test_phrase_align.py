@@ -169,7 +169,8 @@ def test_short_radio_edit_mixes_in_over_the_short_intro(tmp_path):
     retarget_mix_in(t)
     a = next(c for c in t.cues if c.kind == "mixin")
     b = next(c for c in t.cues if c.slot == 1)
-    assert b.time == 8.0 and a.time == 0.0 and a.name.startswith("Mix In -4")
+    # a 4-bar intro isn't a full mix: mix in on the bar-5 kick, in point 8 bars later (strict 8-bar mixes)
+    assert b.time == 24.0 and a.time == 8.0 and a.name.startswith("Mix In -8")
 
 
 def test_mix_out_never_before_or_on_the_in_point(tmp_path):
@@ -262,3 +263,16 @@ def test_one_bar_intro_mixes_in_on_the_kick_and_goes_in_8_bars_later(tmp_path):
     dedupe_hot_cues(t)
     assert next(c for c in t.cues if c.slot == 1).name == "In"
     assert any(c.slot >= 0 and c.time == 80.0 and c.name == "Drop" for c in t.cues)
+
+
+def test_mix_windows_are_always_exactly_the_configured_length(tmp_path):
+    from cueforge.library import enforce_mix_lengths
+    from cueforge.structure import Cue
+    for lb in (8, 16):
+        t, _ = _phr_track(tmp_path, [(2, 90)], dur_bars=100)
+        t.cues = [Cue(0.0, "Mix In -3", "#0f0", "mixin", 0), Cue(6.0, "Drop", "#f00", "drop", 1),
+                  Cue(150.0, "Mix Out -16", "#ff0", "mixout", 2), Cue(170.0, "Out", "#f80", "out", 3)]
+        enforce_mix_lengths(t, lb)
+        a, b, mo, out = (next(c for c in t.cues if c.slot == s) for s in range(4))
+        assert b.time - a.time == 2.0 * lb and a.name == f"Mix In -{lb}"
+        assert out.time - mo.time == 2.0 * lb and mo.name == f"Mix Out -{lb}"

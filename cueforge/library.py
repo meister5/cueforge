@@ -272,6 +272,7 @@ class Track:
         lb = (settings or CueSettings()).lead_bars
         retarget_mix_in(self, lb)
         place_out(self, lb)
+        enforce_mix_lengths(self, lb)
         place_loops(self)
         dedupe_hot_cues(self)
         label_mix_vocals(self)
@@ -529,11 +530,11 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     elif cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest:
         drop_i = cur_i                          # the current in point is already an earlier/equal real drop
     b_name = "Drop"
-    if drop_i - first < 16 and drop_i + lead < len(beats) - 8:
+    if drop_i - first < lead and drop_i + lead < len(beats) - 8:
         # the beat is in within 4 bars: there's nothing to mix over before it, so mix in on the kick and call the
         # in point a full mix length later (still on the phrase grid, counted from the kick)
         first, drop_i, b_name = drop_i, drop_i + lead, "In"
-    lead = min(lead, drop_i - first) if drop_i - first >= 8 else lead
+    # strict: the mix is always exactly the configured length (8 bars by default), never "-3" or "-7"
     t_drop = round(float(beats[drop_i]), 4)
     from .structure import COLORS
     if b is None:
@@ -609,6 +610,42 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
         mo.time = round(float(beats[max(0, j)]), 4)
         label = mo.name.split(" -")[0].split(" · ")[0]
         mo.name = f"{label} -{(pick - max(0, j)) // 4}"
+
+
+def enforce_mix_lengths(track: Track, lead_bars: int = 8) -> None:
+    """Strict phrasing: Mix In → in point and Mix Out → Out are always exactly lead_bars, never "-3" or "-16".
+    If there isn't a full runway before the in point, mix in where it is and go in lead_bars later."""
+    g = track.grid
+    if g is None:
+        return
+    beats = g.beat_times(track.duration)
+    if len(beats) < 16:
+        return
+    lead = 4 * max(1, int(lead_bars))
+    nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
+    from .structure import COLORS
+    a = next((c for c in track.cues if c.kind == "mixin" and c.slot >= 0), None)
+    b = next((c for c in track.cues if c.slot == 1 and not c.is_loop), None)
+    if a is not None and b is not None:
+        ia, ib = nb_(a.time), nb_(b.time)
+        if ib - ia != lead:
+            if ib - lead >= 0:
+                ia = ib - lead
+            elif ib + lead < len(beats) - 8:
+                if b.kind in ("drop", "chorus") and not any(abs(c.time - b.time) < 0.05 for c in track.cues
+                                                           if c is not b and not c.is_loop):
+                    track.cues.append(Cue(time=b.time, name="Drop", color=COLORS["red"], kind="drop", slot=-1))
+                ia, ib = ib, ib + lead
+                b.name, b.kind, b.color = "In", "drop", COLORS["red"]
+            a.time, b.time = round(float(beats[ia]), 4), round(float(beats[ib]), 4)
+        a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{lead // 4}"
+    mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
+    out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
+    if mo is not None and out is not None:
+        io = nb_(out.time)
+        if io - lead >= 0:
+            mo.time = round(float(beats[io - lead]), 4)
+        mo.name = f"{mo.name.split(' -')[0].split(' · ')[0]} -{lead // 4}"
 
 
 def place_loops(track: Track) -> None:
@@ -958,6 +995,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     lb = (settings or CueSettings()).lead_bars
     retarget_mix_in(track, lb)
     place_out(track, lb)
+    enforce_mix_lengths(track, lb)
     place_loops(track)
     dedupe_hot_cues(track)
     label_mix_vocals(track)
