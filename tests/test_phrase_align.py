@@ -59,3 +59,19 @@ def test_cues_land_on_downbeats(tmp_path):
     _, cues = _rb_cues(t, CueSettings())
     for c in cues:
         assert abs((c.time / 2.0) - round(c.time / 2.0)) < 1e-6, f"{c.name} at {c.time} is not on a bar line"
+
+
+def test_drop_a_full_bar_late_moves_to_where_the_bass_hits(tmp_path):
+    # phrases on the bar line, but rekordbox's drop phrases start one bar after the bass actually drops
+    t = _track(tmp_path, [(16, 24), (48, 56)], offset_beats=4)     # drops at beats 65/193, phrases at 69/197
+    t.rb["phrases"] = [(b, "Chorus" if b in (69, 197) else ("Intro" if b == 1 else "Down"))
+                       for b, _ in t.rb["phrases"]]
+    starts = [b for b, _ in align_phrases(t)]
+    assert 65 in starts and 193 in starts
+    assert 69 not in starts and 197 not in starts
+
+
+def test_rolling_bass_drop_is_left_alone(tmp_path):
+    # bass on everywhere (no clear jump): keep rekordbox's phrase positions
+    t = _track(tmp_path, [(0, 100)], offset_beats=4)
+    assert align_phrases(t) == [tuple(p) for p in t.rb["phrases"]]
