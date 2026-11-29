@@ -82,3 +82,23 @@ def test_intro_falls_on_first_phrase():
     _, cues = cues_from_phrases([(9, "Verse 1"), (41, "Chorus"), (105, "Outro")], "mid", times, 0, 150.0)
     assert cues[0].name == "Verse" or cues[0].time == pytest.approx(times[8])
     assert all(any(abs(c.time - times[b - 1]) < 1e-6 for b in (9, 41, 105)) for c in cues)
+
+
+def _anlz_blob(name: bytes, entries):
+    import struct
+    body = bytes(b for e in entries for b in e)
+    tag = name + struct.pack(">IIIIHH", 24, 24 + len(body), 3, len(entries), 150, 0) + body
+    return b"PMAI" + struct.pack(">II", 28, 28 + len(tag)) + b"\0" * 16 + tag
+
+
+def test_parse_pwv7_three_bands():
+    import numpy as np
+    from cueforge.rbsource import parse_pwv3
+    fps, arr = parse_pwv3(_anlz_blob(b"PWV7", [(10, 20, 30)] * 300))
+    assert fps == 150.0 and arr.shape == (300, 3) and arr.dtype == np.uint8
+    assert tuple(arr[0]) == (10, 20, 30)     # file order is (low, mid, high)
+
+
+def test_parse_pwv3_absent():
+    from cueforge.rbsource import parse_pwv3
+    assert parse_pwv3(_anlz_blob(b"PVDI", [(0, 0, 0)])) == (0.0, None)

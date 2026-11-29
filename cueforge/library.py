@@ -20,7 +20,7 @@ from .paths import cache_dir
 from .structure import (Cue, CueSettings, Segment, assign_slots, bar_features, cues_from_phrases, find_segments,
                         generate_cues)
 
-ANALYSIS_VERSION = 6
+ANALYSIS_VERSION = 7
 VOCAL_LEVEL = 1            # rekordbox vocal level (0-4) counted as "vocals"
 VOCAL_WINDOW_SHARE = 0.25  # a mix window "has vocals" when at least this share of it does
 SR = beatmodel.SR
@@ -50,6 +50,7 @@ class Track:
     _wave: np.ndarray | None = None
     _struct: np.ndarray | None = None
     _vox: tuple | None = None
+    _rbwave: np.ndarray | None = None
     undo_stack: list = field(default_factory=list)
     redo_stack: list = field(default_factory=list)
 
@@ -154,6 +155,18 @@ class Track:
             with np.load(p) as z:
                 self._wave = z["wave"]
                 self._struct = (10.0 ** z["struct"].astype(np.float32)).astype(np.float32)
+                self._rbwave = z["rbwave"] if "rbwave" in z.files else None
+
+    @property
+    def rb_wave(self) -> np.ndarray | None:
+        """rekordbox's own 3-band waveform (uint8[N,3] low/mid/high, rekordbox timeline), if any."""
+        if self._wave is None and self.analyzed:
+            self._load_arrays()
+        return self._rbwave
+
+    @property
+    def rb_wave_fps(self) -> float:
+        return float((self.rb or {}).get("wave3_fps", 0.0))
 
     def hot_cues(self) -> list[Cue]:
         return sorted([c for c in self.cues if 0 <= c.slot <= 7], key=lambda c: c.slot)
@@ -467,11 +480,13 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     from .audio import rekordbox_time_offset
 
     rb = None
+    rbwave = None
     if use_rekordbox:
         try:
             from . import rbsource
             a = rbsource.analysis(track.path)
             rb = a.to_dict() if a is not None else None
+            rbwave = a.wave3 if a is not None else None
         except Exception:
             rb = None
     if progress:
@@ -516,7 +531,11 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
             full_mask[max(0, a):max(0, e)] = True
     energy = energy_rating(y, SR, struct, full_mask, grid.bpm)
 
-    np.savez_compressed(cache_dir() / f"{track.cache_key}.npz", wave=wave, struct=np.log10(struct + 1e-10).astype(np.float16))
+    arrays = {"wave": wave, "struct": np.log10(struct + 1e-10).astype(np.float16)}
+    if track.source == "rekordbox" and rbwave is not None:
+        arrays["rbwave"] = rbwave
+    np.savez_compressed(cache_dir() / f"{track.cache_key}.npz", **arrays)
+    track._rbwave = rbwave if track.source == "rekordbox" else None
     track.key = key
     track.key_conf = round(kconf, 3)
     track.energy = energy

@@ -35,6 +35,8 @@ class RBAnalysis:
     content_id: str = ""
     vocals: str = ""                        # rekordbox vocal detection (PVDI): one digit 0-4 per frame
     vocal_fps: float = 0.0
+    wave3_fps: float = 0.0                  # rekordbox 3-band waveform (PWV7) entries per second
+    wave3: object = None                    # uint8[N,3] (low, mid, high); kept out of to_dict (goes to the npz cache)
 
     @property
     def constant_tempo(self) -> bool:
@@ -44,14 +46,49 @@ class RBAnalysis:
         return {"beat_times": [round(t, 4) for t in self.beat_times], "beat_numbers": self.beat_numbers,
                 "bpms": [round(b, 3) for b in self.bpms], "key": self.key, "mood": self.mood,
                 "phrases": [list(p) for p in self.phrases], "end_beat": self.end_beat, "content_id": self.content_id,
-                "vocals": self.vocals, "vocal_fps": self.vocal_fps}
+                "vocals": self.vocals, "vocal_fps": self.vocal_fps, "wave3_fps": self.wave3_fps}
 
     @classmethod
     def from_dict(cls, d: dict) -> "RBAnalysis":
         return cls(beat_times=list(d["beat_times"]), beat_numbers=list(d["beat_numbers"]), bpms=list(d["bpms"]),
                    key=d.get("key", ""), mood=d.get("mood", ""), phrases=[tuple(p) for p in d.get("phrases", [])],
                    end_beat=int(d.get("end_beat", 0)), content_id=str(d.get("content_id", "")),
-                   vocals=str(d.get("vocals", "")), vocal_fps=float(d.get("vocal_fps", 0.0)))
+                   vocals=str(d.get("vocals", "")), vocal_fps=float(d.get("vocal_fps", 0.0)),
+                   wave3_fps=float(d.get("wave3_fps", 0.0)))
+
+
+def _find_tag(data: bytes, name: bytes) -> tuple[int, int, int]:
+    """(tag start, header length, tag length) of the first `name` tag in an ANLZ file, or (-1, 0, 0)."""
+    import struct
+    if len(data) < 8:
+        return -1, 0, 0
+    pos = struct.unpack(">I", data[4:8])[0]
+    while pos + 12 <= len(data):
+        hl, ln = struct.unpack(">II", data[pos + 4:pos + 12])
+        if data[pos:pos + 4] == name:
+            return pos, hl, ln
+        if ln <= 0:
+            break
+        pos += ln
+    return -1, 0, 0
+
+
+def parse_pwv3(data: bytes, tag: bytes = b"PWV7"):
+    """rekordbox's 3-band waveform detail (ANLZ*.2EX, PWV7) -> (entries per second, uint8[N,3] low/mid/high).
+
+    Tag header: u32 bytes per entry (3), u32 entry count, u16 entries per second (150), u16 0.
+    Byte order (low, mid, high) was checked against CueForge's own band energies on 12 real tracks."""
+    import struct
+
+    import numpy as np
+    pos, hl, ln = _find_tag(data, tag)
+    if pos < 0 or hl < 24:
+        return 0.0, None
+    size, n, fps = struct.unpack(">IIH", data[pos + 12:pos + 22])
+    body = np.frombuffer(data[pos + hl:pos + ln], np.uint8)
+    if size != 3 or n <= 0 or fps <= 0 or len(body) < n * 3:
+        return 0.0, None
+    return float(fps), body[: n * 3].reshape(n, 3).copy()
 
 
 def parse_pvdi(data: bytes) -> tuple[float, str]:
@@ -121,13 +158,15 @@ class RekordboxLibrary:
                 return None
             grid = None
             mood, phrases, end_beat = "", [], 0
-            vocals, vfps = "", 0.0
+            vocals, vfps, w3fps, w3 = "", 0.0, 0.0, None
             for p, f in files.items():
                 if not vocals:
                     try:
                         ex2 = Path(str(p)).with_suffix(".2EX")
                         if ex2.exists():
-                            vfps, vocals = parse_pvdi(ex2.read_bytes())
+                            raw2 = ex2.read_bytes()
+                            vfps, vocals = parse_pvdi(raw2)
+                            w3fps, w3 = parse_pwv3(raw2)
                     except Exception as e:
                         log.info("no vocal data for %s: %s", path, e)
                 types = [t.type for t in f.tags]
@@ -149,7 +188,8 @@ class RekordboxLibrary:
         if grid is None or len(grid[0]) < 8:
             return None
         return RBAnalysis(beat_times=grid[0], beat_numbers=grid[1], bpms=grid[2], key=key or "", mood=mood,
-                          phrases=phrases, end_beat=end_beat, content_id=cid, vocals=vocals, vocal_fps=vfps)
+                          phrases=phrases, end_beat=end_beat, content_id=cid, vocals=vocals, vocal_fps=vfps,
+                          wave3_fps=w3fps, wave3=w3)
 
 
 _lib: RekordboxLibrary | None = None
