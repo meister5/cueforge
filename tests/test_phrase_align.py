@@ -182,3 +182,32 @@ def test_mix_out_never_before_or_on_the_in_point(tmp_path):
     mo = next(c for c in t.cues if c.kind == "mixout")
     out = next(c for c in t.cues if c.kind == "out")
     assert mo.time >= 8.0 + 16.0 and out.time - mo.time == 16.0
+
+
+def test_track_that_starts_full_on_mixes_in_over_the_first_8_bars(tmp_path):
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(0, 60)], offset_beats=0)           # bass from bar 1, no drop anywhere
+    t.duration = 60 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (9, "Intro"), (17, "Verse 1"), (37, "Verse 1"), (69, "Verse 1"), (145, "Bridge")]
+    t.rb["mood"] = "mid"
+    t.cues = [Cue(72.0, "Mix In -8", "#0f0", "mixin", 0), Cue(88.0, "Chorus", "#f00", "chorus", 1)]
+    retarget_mix_in(t)
+    a = next(c for c in t.cues if c.kind == "mixin")
+    b = next(c for c in t.cues if c.slot == 1)
+    assert a.time == 0.0 and b.time == 16.0 and a.name.startswith("Mix In -8")
+
+
+def test_freed_pad_never_lands_on_a_loop_or_before_the_in_point():
+    from pathlib import Path
+    from cueforge.library import Track, dedupe_hot_cues
+    from cueforge.structure import Cue
+    t = Track(path=Path("x.mp3"), size=0, mtime=0)
+    t.cues = [Cue(4.0, "Loop", "#0ff", "loop", 4, length=8.0),
+              Cue(4.0, "Drop 1", "#f00", "drop"),                     # spare section on the loop's spot
+              Cue(44.0, "Mix In -8", "#0f0", "mixin", 0), Cue(60.0, "Drop", "#f00", "drop", 1),
+              Cue(150.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(150.0, "Drop 3", "#f00", "drop", 6),
+              Cue(166.0, "Out", "#f80", "out", 3), Cue(120.0, "Drop 2", "#f00", "drop")]
+    dedupe_hot_cues(t)
+    hot = {c.slot: c for c in t.cues if c.slot >= 0}
+    assert hot[6].name == "Drop 2"                                     # not "Drop 1" on the loop / before the drop

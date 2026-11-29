@@ -503,10 +503,10 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     if drop_i is None:
         if cur_i is None or beats[cur_i] <= latest:
             return
-        later = [i for i in early if i > first]  # no clear drop early on: the first phrase after the intro
-        if not later:
+        # no clear drop early on (the track starts full-on): mix in over the first 8-bar block, in point after it
+        drop_i = first + lead
+        if drop_i >= len(beats) - 8 or beats[drop_i] > latest:
             return
-        drop_i = later[0]
     elif cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest:
         return                                  # the current in point is already an earlier/equal real drop
     lead = min(lead, drop_i - first) if drop_i - first >= 8 else lead
@@ -798,8 +798,12 @@ def dedupe_hot_cues(track: Track) -> None:
         if not c.is_loop:
             seen.append(c.time)
     track.cues = out
+    loops = [c.time for c in track.cues if c.is_loop and c.slot >= 0]
+    in_pt = next((k.time for k in kept if k.slot == 1), None)
     spare = [c for c in track.cues if c.slot < 0 and not c.is_loop and c.kind in ("drop", "chorus")
-             and all(abs(c.time - k.time) > 0.05 for k in kept)]
+             and all(abs(c.time - k.time) > 0.05 for k in kept)
+             and all(abs(c.time - x) > 0.05 for x in loops)
+             and (in_pt is None or c.time > in_pt + 0.05)]
     for slot, c in zip(sorted(freed), sorted(spare, key=lambda c: c.time)):
         c.slot = slot
 
