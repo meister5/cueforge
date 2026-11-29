@@ -437,7 +437,7 @@ def align_phrases(track: Track) -> list[tuple[int, str]]:
                 r1 = {c: rise1(c) for c in (b - 4, b, b + 4)}
                 cand = max((c for c in r1 if r1[c] is not None and c != b), key=lambda c: r1[c], default=None)
                 if (cand is not None and r1[b] is not None and r1[cand] >= CLEAR
-                        and r1[cand] - r1[b] >= CLEAR and (rise(cand) or 0) >= CLEAR and prev_b < cand < nxt_b):
+                        and r1[cand] - r1[b] >= CLEAR and (rise(cand) or 0) >= 0.5 * CLEAR and prev_b < cand < nxt_b):
                     b = cand
         fixed.append((b, label))
     return fixed
@@ -518,6 +518,9 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     latest = beats[0] + 0.35 * (dur - beats[0])
     early = [i for i in cand if beats[i] <= latest]
     drops = [i for i in early if i > first and (rise(i) or 0) >= clear]
+    if drops:   # a small bump on a build phrase isn't the drop: keep the ones that hit nearly as hard as the biggest
+        top = max(rise(i) or 0 for i in drops)
+        drops = [i for i in drops if (rise(i) or 0) >= 0.6 * top]
     drop_i = next((i for i in drops if i - first >= lead), None)
     if drop_i is None and drops:
         drop_i = drops[0]                       # short intro: mix in over what there is
@@ -530,6 +533,7 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
         if drop_i >= len(beats) - 8 or beats[drop_i] > latest:
             return
     elif (cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest
+          and (rise(cur_i) or 0) >= 0.6 * max(rise(i) or 0 for i in drops)
           and (cur_i - first >= lead or drop_i - first < lead)):
         drop_i = cur_i              # the current in point is an earlier real drop with as good a runway: keep it
     b_name = "Drop"

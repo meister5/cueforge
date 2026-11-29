@@ -348,3 +348,27 @@ def test_prefers_a_drop_with_a_full_runway_over_an_earlier_one_without(tmp_path)
     retarget_mix_in(t, 8)
     b = next(c for c in t.cues if c.slot == 1)
     assert b.time == 48.0 and b.name == "Drop"
+
+
+def test_drop_after_a_one_bar_gap_lands_where_the_bass_returns(tmp_path):
+    """Lose My Breath: full groove, one silent bar (bar 16), bass back on bar 17; rekordbox's Chorus says bar 18."""
+    t = _track(tmp_path, [(0, 15), (16, 70)], offset_beats=0)
+    t.rb["phrases"] = [(1, "Intro"), (21, "Up"), (69, "Chorus"), (133, "Down"), (165, "Chorus")]
+    starts = [b for b, _ in align_phrases(t)]
+    assert 65 in starts and 69 not in starts
+
+
+def test_in_point_is_the_real_drop_not_a_small_bump_before_it(tmp_path):
+    """MBP One More: a small lift on the 'Up' phrase at bar 10, the real drop at bar 13."""
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    from cueforge.features import WAVE_FPS
+    t = _track(tmp_path, [(12, 60)], offset_beats=0)
+    tt = np.arange(t._struct.shape[0]) / WAVE_FPS
+    lift = (tt >= 9 * 2.0) & (tt < 12 * 2.0)
+    t._struct[lift, 0], t._struct[lift, 1] = 0.14, 0.07
+    t.duration = 120 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (37, "Up"), (49, "Chorus"), (113, "Chorus"), (177, "Down")]
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(18.0, "Drop", "#f00", "drop", 1)]
+    retarget_mix_in(t, 8)
+    assert next(c for c in t.cues if c.slot == 1).time == 24.0

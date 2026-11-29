@@ -359,3 +359,16 @@ def test_in_loop_stays_inside_the_mix_in_section(tmp_path):
     place_loops(t)
     lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
     assert lp.time >= 32.0
+
+
+def test_pads_are_fixed_even_when_the_track_starts_on_a_chorus():
+    """HUMBLE.: chorus from beat 1, nothing but choruses. A must still be Mix In, C/D Mix Out/Out - never 'Chorus'
+    on A and Mix Out on B."""
+    from cueforge.structure import Cue, CueSettings, phrasing_cues
+    st = CueSettings(profile="phrasing", lead_bars=8)
+    b = beats(500)
+    secs = [Cue(time=b[0], name="Chorus", color="#f00", kind="chorus"), Cue(time=b[64], name="Chorus", color="#f00", kind="chorus"),
+            Cue(time=b[256], name="Chorus", color="#f00", kind="chorus")]
+    hot = {c.slot: c for c in phrasing_cues(secs, b, b[-1] + 0.5, st) if c.slot >= 0}
+    assert hot[0].kind == "mixin" and hot[2].kind == "mixout" and hot[3].kind == "out"
+    assert hot[1].kind in ("chorus", "drop")

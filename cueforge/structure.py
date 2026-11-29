@@ -351,8 +351,8 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
         in_i = _nearest_beat(beats, target.time)
         in_name = T.get(target.kind, T["custom"])["label"]
         mix_in = max(first, in_i - lead)
-        if mix_in < in_i:
-            hot.append(mk("mixin", mix_in, name=f"{T['mixin']['label']} -{(in_i - mix_in) // 4}"))
+        # always a Mix In pad (even with no runway: library.enforce_mix_lengths then mixes in on the kick)
+        hot.append(mk("mixin", mix_in, name=f"{T['mixin']['label']} -{max(0, in_i - mix_in) // 4}"))
         hot.append(mk(target.kind, in_i, name=in_name, color=target.color))
     # out point: where the outro starts; else the end of the last chorus/drop; else lead bars before the end
     outro = next((c for c in secs if c.kind == "outro" and (in_i is None or c.time > beats[in_i])), None)
@@ -363,6 +363,9 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
         out_i = _nearest_beat(beats, after[0].time) if after else len(beats) - 1 - lead
         out_i -= (out_i - first) % 4   # on a downbeat
     earliest = (in_i + 16) if in_i is not None else first + lead   # mix out at least 4 bars after the in point
+    if out_i <= earliest and len(beats) - 1 - lead > earliest:
+        out_i = len(beats) - 1 - lead            # odd phrase layout: a provisional Out that place_out then moves
+        out_i -= (out_i - first) % 4
     if out_i > earliest:
         mix_out = max(earliest, out_i - lead)
         if mix_out < out_i:
@@ -383,9 +386,33 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
         if round(c.time, 4) not in used and all(abs(c.time - u) > 0.05 for u in used):
             hot.append(Cue(time=c.time, name=c.name, color=c.color, kind=c.kind))
             used.add(c.time)
-    hot = hot[:8]
-    for i, c in enumerate(hot):
-        c.slot = i
+    # fixed pads, whatever is missing: A Mix In, B in point, C Mix Out, D Out, E Loop, F Out Loop, G/H drops
+    slots: dict[int, Cue] = {}
+    extras: list[Cue] = []
+    for c in hot:
+        if c.kind == "mixin":
+            want = 0
+        elif c.kind == "mixout":
+            want = 2
+        elif c.kind == "out":
+            want = 3
+        elif c.is_loop:
+            want = 5 if c.name.startswith(T["out"]["label"]) else 4
+        elif in_i is not None and abs(c.time - at(in_i)) < 1e-6 and 1 not in slots:
+            want = 1
+        else:
+            extras.append(c)
+            continue
+        if want in slots:
+            extras.append(c)
+        else:
+            c.slot = want
+            slots[want] = c
+    free = [k for k in (6, 7, 1) if k not in slots]
+    for c, k in zip(extras, free):
+        c.slot = k
+        slots[k] = c
+    hot = sorted(slots.values(), key=lambda c: c.slot)
     # sections as memory cues (skip ones a hot cue already marks)
     mem = []
     for c in secs:
