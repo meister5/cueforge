@@ -297,3 +297,37 @@ def test_loops_never_sit_on_a_hot_cue_except_mix_in(tmp_path):
         assert all(abs(lp.time - h) > 0.05 for h in hot_t), f"{lp.name} sits on a hot cue at {lp.time}"
     out_loop = max((c for c in t.cues if c.is_loop), key=lambda c: c.time)
     assert out_loop.time > 192.0                      # moved off the Out cue, onto the next phrase-grid spot
+
+
+def _pop_track(tmp_path, vocal_ranges, mood="mid"):
+    t = _cycle_track(tmp_path, 4)                       # loopable 4-bar groove everywhere; 2 s bars
+    fps = 10.0
+    lv = ["0"] * int(t.duration * fps)
+    for a, b in vocal_ranges:
+        for i in range(int(a * fps), int(b * fps)):
+            lv[i] = "4"
+    t.rb = {"vocals": "".join(lv), "vocal_fps": fps, "mood": mood}
+    return t
+
+
+def test_pop_loops_avoid_vocals(tmp_path):
+    from cueforge.library import place_loops
+    # mix-in window 64-96 s: vocals everywhere except 80-88 s (bars 41-44)
+    t = _pop_track(tmp_path, [(0, 80), (88, 240)])
+    place_loops(t)
+    lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
+    assert lp.time == 80.0 and abs(lp.length - 8.0) < 1e-6
+
+
+def test_pop_loop_dropped_when_everything_is_vocal(tmp_path):
+    from cueforge.library import place_loops
+    t = _pop_track(tmp_path, [(0, 240)])
+    place_loops(t)
+    assert not any(c.is_loop for c in t.cues if c.time < 96)          # no in-loop rather than a lyric loop
+
+
+def test_club_track_may_loop_a_vocal(tmp_path):
+    from cueforge.library import place_loops
+    t = _pop_track(tmp_path, [(0, 240)], mood="high")
+    place_loops(t)
+    assert any(c.is_loop and c.time < 96 for c in t.cues)

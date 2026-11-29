@@ -621,6 +621,8 @@ def place_loops(track: Track) -> None:
         return max(scale_cache[n], 1e-6)
 
     dbg = os.environ.get("CUEFORGE_DEBUG_LOOPS")
+    # rekordbox's "mid"/"low" phrase moods are verse/chorus songs (pop, hip-hop); "high" is club music
+    pop = str((track.rb or {}).get("mood", "")) in ("mid", "low")
     # section starts (rekordbox phrases / detected sections), used to keep loops phrase-aligned
     bounds = sorted({round(c.time, 3) for c in track.cues
                      if c.kind not in ("mixin", "mixout", "loop", "custom") and not c.is_loop})
@@ -654,7 +656,7 @@ def place_loops(track: Track) -> None:
             parts.append(f"rise {rise:.2f}")
         f = track.vocal_fraction(t0, t1)
         if f is not None:
-            sc += 1.0 * f
+            sc += (3.0 if pop else 1.0) * f       # a looped pop lyric is obvious; a looped club vocal chop isn't
             parts.append(f"vox {f:.2f}")
         if loud is not None:   # near-silence only: a quiet intro is fine, ramps are caught by the riser term
             lv, med = loud
@@ -719,6 +721,10 @@ def place_loops(track: Track) -> None:
                 break
             if not free_spot(d):
                 continue
+            if pop:
+                fv = track.vocal_fraction(float(d), float(beats[min(len(beats) - 1, i + n)]))
+                if fv is not None and fv > 0.4:
+                    continue                    # verse/chorus songs: never loop a sung line
             if d >= a - 0.05 and beats[i + n] <= b + 0.05:
                 cands.append((score(i, n, a_pref, b_pref), d))
         return min(cands) if cands else None
