@@ -500,7 +500,7 @@ def place_loops(track: Track) -> None:
         # phrasing: the bars that lead into the next section carry fills/transitions -> don't end a loop there;
         # loops that start on a phrase (or 4 bars into one) are what a DJ would pick
         if any(abs(t1 - b) < 0.06 for b in bounds):
-            sc += 0.6
+            sc += 0.35     # mild: fills/builds are measured directly by the fill and rise terms
             parts.append("ends-at-section")
         prev = [b for b in bounds if b <= t0 + 0.06]
         if prev:
@@ -516,9 +516,24 @@ def place_loops(track: Track) -> None:
             print(f"    loop @ {t0:7.2f}-{t1:7.2f}: score {sc:.2f}  " + " ".join(parts))
         return sc
 
-    def best(a: float, b: float, n: int, a_pref: float, b_pref: float, fallback: float) -> float:
+    def phrase_grid() -> list[float]:
+        """Where a DJ would start a loop: a section (phrase) start, or 4/8/12… bars into one."""
+        starts = set()
+        sec = sorted(set(bounds) | {round(float(downs[0]), 3)})      # bar 1 always starts a phrase
+        for k, b0 in enumerate(sec):
+            b1 = sec[k + 1] if k + 1 < len(sec) else dur
+            i0 = nb(b0)
+            j = i0
+            while j < len(beats) and beats[j] < b1 - 0.05:
+                starts.add(round(float(beats[j]), 4))
+                j += 16
+        return sorted(starts)
+
+    grid_starts = phrase_grid()
+
+    def best(a: float, b: float, n: int, a_pref: float, b_pref: float, fallback: float) -> float | None:
         cands = []
-        for d in downs:
+        for d in grid_starts:
             i = nb(d)
             if i + n >= len(beats):
                 break
@@ -539,19 +554,23 @@ def place_loops(track: Track) -> None:
             inp = next((h for h in hot if h.time > start + 0.05 and h.kind != "mixin"), None)
             end = inp.time if inp else start + 2 * n * bl
             lo_t = min(float(beats[0]), start)
-            # never loop across the chorus/drop: if 4 bars don't fit before it, try 2 bars, then 1 bar
-            for m in (n, 4 * (n // 8), 4):
-                if m >= 4 and lo_t + m * bl <= end + 0.05:
-                    break
-            else:
-                track.cues = [x for x in track.cues if x is not c]   # no room for a loop before the in point
+            # loops are whole phrases: 4 bars (or the configured 8), on the phrase grid, never across the in point
+            m = max(16, 16 * int(round(n / 16)))
+            at = best(lo_t, end, m, start, end, None)
+            if at is None and m > 16:
+                m = 16
+                at = best(lo_t, end, m, start, end, None)
+            if at is None:
+                track.cues = [x for x in track.cues if x is not c]   # no 4-bar phrase fits before the in point
                 continue
-            set_loop(c, best(lo_t, end, m, start, end, lo_t), m)
+            set_loop(c, at, m)
         else:
             out = next((h for h in hot if h.kind == "out"), None)
             if out is None:
                 continue
-            set_loop(c, best(out.time, dur - 1.0, n, out.time, out.time + 8 * 4 * bl + n * bl, out.time), n)
+            m = max(16, 16 * int(round(n / 16)))
+            at = best(out.time, dur - 1.0, m, out.time, out.time + 8 * 4 * bl + m * bl, out.time)
+            set_loop(c, at, m)
 
 
 def label_mix_vocals(track: Track) -> None:

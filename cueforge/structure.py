@@ -340,8 +340,11 @@ def phrasing_cues(sections: list[Cue], beats: list[float], duration: float, sett
 
     first = _nearest_beat(beats, secs[0].time)
     mains = [c for c in secs if c.kind in MAIN_KINDS]
-    # in point: the first chorus/drop; otherwise the first section after the intro
-    target = mains[0] if mains else next((c for c in secs if c.kind not in ("intro", "outro")), None)
+    # in point: the first chorus/drop with a full mix-in runway (lead_bars) after the track's first phrase; if the
+    # track drops too early for that (e.g. drop on bar 3), the next one; otherwise the first section after the intro
+    runway = [c for c in mains if _nearest_beat(beats, c.time) - first >= lead]
+    target = (runway[0] if runway else mains[0]) if mains else \
+        next((c for c in secs if c.kind not in ("intro", "outro")), None)
     hot: list[Cue] = []
     in_i = None
     if target is not None:

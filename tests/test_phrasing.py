@@ -157,8 +157,8 @@ def test_place_loops_avoids_fade_and_vocals(tmp_path):
               Cue(0.0, "Loop", "#0ff", "loop", 4, length=8.0), Cue(200.0, "Out Loop", "#0ff", "loop", 5, length=8.0)]
     place_loops(t)
     lp, olp = t.cues[4], t.cues[5]
-    # not in the fade (0-8 s), not over the vocal (8-12 s): first clean 4 bars start at 12 s
-    assert lp.time == 12.0 and abs(lp.length - 8.0) < 1e-6
+    # on the 4-bar phrase grid (0, 8, 16 s), not in the fade (0-8 s), not over the vocal (8-12 s): 16 s
+    assert lp.time == 16.0 and abs(lp.length - 8.0) < 1e-6
     assert olp.time == 200.0                       # outro start is clean
 
 
@@ -190,3 +190,44 @@ def test_loop_prefers_repeating_groove_over_build(tmp_path):
     lp = t.cues[4]
     assert lp.end <= 16.0 + 1e-6, f"loop {lp.time}-{lp.end} runs into the build"
     assert 8.0 - 1e-6 <= lp.time    # and it's in the mix-in window (bars 5-8 repeat as well as bars 1-4)
+
+
+def test_in_point_needs_a_full_8_bar_runway():
+    # Intro (bars 1-2), Drop 1 at bar 3 (too early), Up at bar 11, Drop 2 at bar 19, Outro at bar 51
+    st = CueSettings(profile="phrasing", loop_bars=0)
+    phr = [(1, "Intro"), (9, "Chorus"), (41, "Up"), (73, "Chorus"), (201, "Outro")]
+    b = beats(300)
+    cues = cues_from_phrases(phr, "high", b, 0, b[-1] + 0.5, st)[1]
+    hot = {c.slot: c for c in cues if c.slot >= 0}
+    assert hot[1].kind == "drop" and abs(hot[1].time - b[72]) < 1e-3       # Drop 2, not the bar-3 drop
+    assert hot[0].kind == "mixin" and abs(hot[0].time - b[40]) < 1e-3      # 8 bars before it, a phrase start
+    assert hot[0].name.startswith("Mix In -8")
+
+
+def test_loops_are_4_or_8_bars_on_the_phrase_grid(tmp_path):
+    from cueforge.features import WAVE_FPS
+    from cueforge.grid import Grid
+    from cueforge.library import Track, place_loops
+    p = tmp_path / "a.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 200.0, Grid(bpm=120.0, anchor=0.0), True    # bar = 2 s
+    n = int(200 * WAVE_FPS)
+    rng = np.random.default_rng(1)
+    t._struct = (rng.random((n, 4)) + 0.5).astype(np.float32)
+    t._wave = np.full((n, 3), 120, np.uint8)
+    # sections start on bar 1 and bar 7 (a phrase that starts off the 4-bar grid from bar 1), drop at bar 23
+    t.cues = [Cue(0.0, "Intro", "#0f0", "intro"), Cue(12.0, "Verse 1", "#0ff", "verse"),
+              Cue(28.0, "Mix In -8", "#0f0", "mixin", 0), Cue(44.0, "Drop", "#f00", "drop", 1),
+              Cue(140.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(156.0, "Out", "#f80", "out", 3),
+              Cue(156.0, "Outro", "#f80", "outro"),
+              Cue(28.0, "Loop", "#0ff", "loop", 4, length=8.0), Cue(156.0, "Out Loop", "#0ff", "loop", 5, length=8.0)]
+    place_loops(t)
+    loops = sorted([c for c in t.cues if c.is_loop], key=lambda c: c.time)
+    assert len(loops) == 2
+    starts_ok = {0.0, 8.0, 16.0, 24.0, 32.0, 40.0, 12.0, 20.0, 28.0, 36.0}    # phrase starts + 4-bar steps
+    for c in loops:
+        bars = c.length / 2.0
+        assert abs(bars - round(bars)) < 1e-6 and round(bars) in (4, 8)
+    assert loops[0].time in starts_ok and loops[0].end <= 44.0 + 1e-6
+    assert loops[1].time in {156.0, 164.0, 172.0, 180.0}
