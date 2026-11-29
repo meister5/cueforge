@@ -37,7 +37,18 @@ Then you **review**. Every track gets a scrolling, rekordbox-style 3-band wavefo
 
 ## Download
 
-**Windows:** grab `CueForge-windows.zip` from the [latest release](https://github.com/meister5/cueforge/releases/latest), unzip it, and run `CueForge.exe`. The beat model is bundled, so nothing else needs installing.
+Grab the zip for your computer from the [latest release](https://github.com/meister5/cueforge/releases/latest). The beat model is bundled, so nothing else needs installing.
+
+**Windows:** `CueForge-windows.zip`. Unzip it and run `CueForge.exe`. If SmartScreen warns you, click *More info* → *Run anyway* (the app isn't code-signed).
+
+**Mac (Apple Silicon, M1 or newer):** `CueForge-macos.zip`. Unzip it and drag **CueForge.app** into Applications. The app isn't notarized by Apple yet, so the first launch needs one extra step:
+1. Double-click CueForge. macOS says it can't verify it. Click *Done*.
+2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to CueForge.
+
+Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/CueForge.app`.
+Intel Macs: run from source (below).
+
+rekordbox mode works on the Mac too: CueForge reads the rekordbox library on the same computer.
 
 **From source (Windows / macOS / Linux, Python 3.10+):**
 
