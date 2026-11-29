@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
@@ -98,6 +98,12 @@ class _Base:
     def invalidate(self) -> None:
         self._dw_track = None   # waveform data may have changed (re-analysis)
         self.update()
+
+    def frames_flowing(self) -> bool:
+        return False
+
+    def release_gl(self) -> None:
+        pass
 
     def set_color_mode(self, mode: str) -> None:
         self.color_mode = mode if mode in wavegl.COLOR_MODES else "3band"
@@ -527,6 +533,8 @@ class _GLMixin:
         super().__init__(parent)
         self._renderer = None
         self._gl_failed = False
+        self._last_swap = 0.0
+        self._emit_deferred = False
         self.frameSwapped.connect(self._on_swapped)
 
     def paintEvent(self, ev):            # let QOpenGLWidget run paintGL (not the CPU paintEvent)
@@ -535,16 +543,6 @@ class _GLMixin:
     def initializeGL(self):
         self._renderer = wavegl.GLWaveRenderer()
         self._gl_failed = not self._renderer.initialize()
-        ctx = self.context()
-        if ctx is not None:
-            ctx.aboutToBeDestroyed.connect(self._cleanup_gl)
-
-    def _cleanup_gl(self):
-        if self._renderer is not None:
-            self.makeCurrent()
-            self._renderer.cleanup()
-            self.doneCurrent()
-            self._renderer = None
 
     def paintGL(self):
         from PySide6.QtGui import QOpenGLContext
@@ -559,6 +557,8 @@ class _GLMixin:
                 self._renderer.draw(hs, int(round(r.width() * dpr)), int(round(r.height() * dpr)), self.color_mode,
                                     origin=(int(round(r.x() * dpr)), int(round((self.height() - r.bottom()) * dpr))))
             except Exception:
+                import logging
+                logging.getLogger(__name__).exception("GPU waveform draw failed; using the CPU renderer")
                 self._gl_failed = True
         p = QPainter(self)
         if hs is not None and self._gl_failed:   # shader broke at runtime: same picture from the CPU
@@ -569,9 +569,39 @@ class _GLMixin:
         self._paint_fps(p)
         p.end()
 
+    MIN_FRAME_S = 0.004   # cap at ~250 fps when the driver ignores vsync (software GL, forced vsync-off)
+
     def _on_swapped(self):
+        if not self.animating:
+            return
+        now = time.perf_counter()
+        if now - self._last_swap < self.MIN_FRAME_S:
+            if not self._emit_deferred:
+                self._emit_deferred = True
+                QTimer.singleShot(max(3, int((self.MIN_FRAME_S - (now - self._last_swap)) * 1000) + 1),
+                                  self._deferred_emit)
+            return
+        self._last_swap = now
+        self.frameRequested.emit()
+
+    def _deferred_emit(self):
+        self._emit_deferred = False
+        self._last_swap = time.perf_counter()
         if self.animating:
             self.frameRequested.emit()
+
+    def frames_flowing(self) -> bool:
+        """True if the vsync loop delivered a frame recently. When the window is minimised or hidden Qt stops
+        painting it, so the editor's timer must take over (loops must keep wrapping)."""
+        return self.is_gl and self.animating and time.perf_counter() - self._last_swap < 0.1
+
+    def release_gl(self):
+        """Free GPU resources while the context still exists (called when the main window closes)."""
+        if self._renderer is not None and self.context() is not None:
+            self.makeCurrent()
+            self._renderer.cleanup()
+            self.doneCurrent()
+        self._renderer = None
 
 
 _OVERVIEW_SIGNALS = {"seekRequested": Signal(float), "frameRequested": Signal()}

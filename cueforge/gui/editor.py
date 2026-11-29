@@ -446,7 +446,7 @@ class TrackEditor(QWidget):
     @property
     def frame_paced(self) -> bool:
         """True while the GPU view drives position updates itself (the window timer can skip them)."""
-        return self.detail.is_gl and self.detail.animating
+        return self.detail.is_gl and self.detail.frames_flowing()
 
     def _scrub_start(self):
         self._was_playing_before_scrub = self.player.playing

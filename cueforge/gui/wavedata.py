@@ -37,10 +37,12 @@ def display_wave(track) -> DisplayWave | None:
     """rekordbox's own 3-band waveform when the track has it, else CueForge's (both as low/mid/high in 0..1)."""
     rbw = getattr(track, "rb_wave", None)
     fps = getattr(track, "rb_wave_fps", 0.0)
-    if rbw is not None and len(rbw) and fps > 0:
+    dur = float(getattr(track, "duration", 0.0) or 0.0)
+    if (rbw is not None and len(rbw) and fps > 0 and rbw.max() > 0
+            and (dur <= 0 or len(rbw) / fps >= 0.9 * dur)):         # empty or truncated data -> CueForge's
         a = rbw.astype(np.float32)
-        ref = np.percentile(a, 99.5, axis=0)
-        a = np.clip(a / np.maximum(ref, 1.0), 0.0, 1.0)
+        ref = max(float(np.percentile(a, 99.5)), 16.0)              # one scale for all bands: keeps their balance
+        a = np.clip(a / ref, 0.0, 1.0)
         return DisplayWave.from_array(a, fps, -rekordbox_time_offset(track.path))
     w = track.wave
     if w is None or not len(w):

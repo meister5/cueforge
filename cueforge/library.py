@@ -21,6 +21,8 @@ from .structure import (Cue, CueSettings, Segment, assign_slots, bar_features, c
                         generate_cues)
 
 ANALYSIS_VERSION = 7
+# cache versions that still load: v6 only lacks rekordbox's 3-band waveform (falls back to CueForge's own)
+COMPATIBLE_VERSIONS = {6, 7}
 VOCAL_LEVEL = 1            # rekordbox vocal level (0-4) counted as "vocals"
 VOCAL_WINDOW_SHARE = 0.25  # a mix window "has vocals" when at least this share of it does
 SR = beatmodel.SR
@@ -259,7 +261,7 @@ class Track:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             return False
-        if d.get("version") != ANALYSIS_VERSION or d.get("size") != self.size or abs(d.get("mtime", 0) - self.mtime) > 2:
+        if d.get("version") not in COMPATIBLE_VERSIONS or d.get("size") != self.size or abs(d.get("mtime", 0) - self.mtime) > 2:
             return False
         if not (cache_dir() / f"{self.cache_key}.npz").exists():
             return False

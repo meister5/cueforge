@@ -699,6 +699,8 @@ class MainWindow(QMainWindow):
         self.settings.geometry = bytes(self.saveGeometry().toHex()).decode()
         self.settings.splitter = bytes(self.split.saveState().toHex()).decode()
         self.settings.save()
+        for w in (self.editor.detail, self.editor.overview):
+            w.release_gl()
         super().closeEvent(ev)
 
 
