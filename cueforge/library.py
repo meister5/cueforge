@@ -291,9 +291,61 @@ def _rb_cues(track: Track, settings: CueSettings | None):
     off = rekordbox_time_offset(track.path)
     times = [t - off for t in rb["beat_times"]]
     first_down = next((i for i, n in enumerate(rb["beat_numbers"]) if n == 1), 0)
-    segs, cues = cues_from_phrases([tuple(p) for p in rb["phrases"]], rb["mood"], times, first_down, track.duration,
-                                   settings)
+    segs, cues = cues_from_phrases(align_phrases(track), rb["mood"], times, first_down, track.duration, settings)
     return segs, cues
+
+
+def align_phrases(track: Track) -> list[tuple[int, str]]:
+    """rekordbox's phrases, moved onto bar lines.
+
+    On some tracks (a third of a tech house test set) rekordbox's phrase markers sit 1-3 beats off the bar while its
+    beat grid is right: the phrases keep their 8-bar spacing but every one is shifted. A cue there lands after the
+    drop. Each phrase is moved to the bar line before or after it: whichever way the audio's low end changes
+    hardest at the new boundaries (bass dropping in or out), one direction for the whole track."""
+    rb = track.rb or {}
+    ph = [(int(b), str(l)) for b, l in rb.get("phrases") or []]
+    bn = rb.get("beat_numbers") or []
+    nb = len(bn)
+    if not ph or not nb:
+        return ph
+    pos = {b: int(bn[b - 1]) for b, _ in ph if 0 < b <= nb}
+    if all(v == 1 for v in pos.values()):
+        return ph
+
+    from .audio import rekordbox_time_offset
+    off = rekordbox_time_offset(track.path)
+    beats = np.asarray(rb["beat_times"], float) - off
+    F = _beat_features(track, beats)
+    bass = None
+    if F is not None and len(F) > 16:
+        bass = F[:, [0, 1, 4, 5]].mean(1)
+
+    def contrast(b: int) -> float:            # b: 1-based beat; low-end change across it, 2 bars each side
+        i = b - 1
+        if bass is None or i < 8 or i + 8 > len(bass):
+            return 0.0
+        return abs(float(bass[i:i + 8].mean() - bass[i - 8:i].mean()))
+
+    def moved(b: int, direction: str) -> int:
+        k = pos.get(b, 1)
+        if k == 1:
+            return b
+        return b - (k - 1) if direction == "back" else b + (5 - k)
+
+    scores = {d: sum(contrast(moved(b, d)) for b, _ in ph[1:]) for d in ("back", "fwd")}
+    if bass is None or scores["back"] == scores["fwd"]:
+        # no audio evidence: go to the nearest bar line
+        k = max(set(v for v in pos.values() if v != 1), key=list(pos.values()).count)
+        direction = "back" if k <= 3 else "fwd"
+    else:
+        direction = max(scores, key=scores.get)
+    out: list[tuple[int, str]] = []
+    for b, label in ph:
+        nbeat = min(max(1, moved(b, direction)), nb)
+        if out and nbeat <= out[-1][0]:
+            continue
+        out.append((nbeat, label))
+    return out
 
 
 def _loudness(track: Track) -> tuple[np.ndarray, float] | None:
