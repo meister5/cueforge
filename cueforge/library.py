@@ -267,6 +267,7 @@ class Track:
         retarget_mix_in(self)
         place_out(self)
         place_loops(self)
+        dedupe_hot_cues(self)
         label_mix_vocals(self)
 
     def shift_cues_with_grid(self, old: Grid, new: Grid) -> None:
@@ -609,13 +610,18 @@ def place_loops(track: Track) -> None:
     bar_len = 4 * bl
 
     def fill_score(i: int, n: int) -> float:
-        """How much the loop's last bar differs from its other bars (a fill / transition), ~1 = typical."""
+        """How much the loop's LAST bar differs from the same bar in the neighbouring repeat (a fill / transition
+        that won't come round again), relative to how much bars normally differ. ~1 = typical, 0 = repeats."""
         if F is None or n < 8 or n % 4 or i + n > len(F):
             return 0.0
-        bars = F[i:i + n].reshape(n // 4, 4, -1).mean(1)
-        d_last = float(np.abs(bars[-1] - bars[:-1].mean(0)).mean())
-        d_typ = float(np.median([np.abs(bars[k] - bars[:-1].mean(0)).mean() for k in range(len(bars) - 1)]) + 1e-6)
-        return d_last / max(d_typ, scale(4) * 0.25)
+        last = F[i + n - 4:i + n].mean(0)
+        ds = []
+        for j in (i + 2 * n - 4, i - 4):        # last bar of the next repeat / of the previous one
+            if 0 <= j and j + 4 <= len(F):
+                ds.append(float(np.abs(last - F[j:j + 4].mean(0)).mean()))
+        if not ds:
+            return 0.0
+        return min(ds) / max(scale(4) * 0.5, 1e-6)
 
     def score(i: int, n: int, a_pref: float, b_pref: float) -> float:
         t0, t1 = beats[i], beats[min(len(beats) - 1, i + n)]
@@ -626,7 +632,8 @@ def place_loops(track: Track) -> None:
             e = F[i:i + n, :4].mean(1) + F[i:i + n, 4:].mean(1)
             half = n // 2
             rise = min(1.0, abs(float(e[half:].mean() - e[:half].mean())))
-            sc += 1.5 * rise   # risers / drops inside the loop
+            # risers / drops inside the loop; an energy shape that comes round again every repeat is just the groove
+            sc += 1.5 * rise * min(1.0, seam if np.isfinite(seam) else 1.0)
             parts.append(f"rise {rise:.2f}")
         f = track.vocal_fraction(t0, t1)
         if f is not None:
@@ -637,8 +644,10 @@ def place_loops(track: Track) -> None:
             seg = lv[int(max(0, t0) * WAVE_FPS):int(max(0, t1) * WAVE_FPS)]
             if len(seg):
                 r = float(seg.mean()) / max(med, 1e-6)
-                lo = float(np.percentile(seg, 10)) / max(med, 1e-6)
-                sc += 6.0 * max(0.0, 0.3 - r) + 4.0 * max(0.0, 0.12 - lo)
+                # no near-silent bar anywhere in a loop (fade-in / gap), whatever the loop length
+                per_bar = [float(x.mean()) / max(med, 1e-6) for x in np.array_split(seg, max(1, n // 4)) if len(x)]
+                quietest = min(per_bar) if per_bar else r
+                sc += 6.0 * max(0.0, 0.3 - r) + 8.0 * max(0.0, 0.3 - quietest)
         fl = fill_score(i, n)
         if fl > 1.3:
             sc += 0.5 * min(3.0, fl - 1.3)
@@ -677,7 +686,7 @@ def place_loops(track: Track) -> None:
 
     grid_starts = phrase_grid()
 
-    def best(a: float, b: float, n: int, a_pref: float, b_pref: float, fallback: float) -> float | None:
+    def scored(a: float, b: float, n: int, a_pref: float, b_pref: float) -> tuple[float, float] | None:
         cands = []
         for d in grid_starts:
             i = nb(d)
@@ -685,7 +694,25 @@ def place_loops(track: Track) -> None:
                 break
             if d >= a - 0.05 and beats[i + n] <= b + 0.05:
                 cands.append((score(i, n, a_pref, b_pref), d))
-        return min(cands)[1] if cands else fallback
+        return min(cands) if cands else None
+
+    def best(a: float, b: float, n: int, a_pref: float, b_pref: float, fallback: float) -> float | None:
+        r = scored(a, b, n, a_pref, b_pref)
+        return r[1] if r else fallback
+
+    LENGTHS = (16, 32, 64)        # 4, 8 or 16 bars: whichever the music actually repeats over
+
+    def best_any_length(a: float, b: float, a_pref: float, b_pref: float) -> tuple[float, int] | None:
+        """(start, beats) of the cleanest loop over all lengths. Equal-sounding options prefer the shorter loop."""
+        opts = []
+        for k, m in enumerate(LENGTHS):
+            r = scored(a, b, m, a_pref, b_pref)
+            if r is not None:
+                opts.append((r[0] + 0.05 * k, r[1], m))
+        if not opts:
+            return None
+        _, at, m = min(opts)
+        return at, m
 
     def set_loop(c: Cue, t: float, n: int):
         i = nb(t)
@@ -700,23 +727,54 @@ def place_loops(track: Track) -> None:
             inp = next((h for h in hot if h.time > start + 0.05 and h.kind != "mixin"), None)
             end = inp.time if inp else start + 2 * n * bl
             lo_t = min(float(beats[0]), start)
-            # loops are whole phrases: 4 bars (or the configured 8), on the phrase grid, never across the in point
-            m = max(16, 16 * int(round(n / 16)))
-            at = best(lo_t, end, m, start, end, None)
-            if at is None and m > 16:
-                m = 16
-                at = best(lo_t, end, m, start, end, None)
-            if at is None:
+            # loops are whole phrases (4, 8 or 16 bars, as the music repeats), on the phrase grid, before the in point
+            r = best_any_length(lo_t, end, start, end)
+            if r is None:
                 track.cues = [x for x in track.cues if x is not c]   # no 4-bar phrase fits before the in point
                 continue
-            set_loop(c, at, m)
+            set_loop(c, r[0], r[1])
         else:
             out = next((h for h in hot if h.kind == "out"), None)
             if out is None:
                 continue
-            m = max(16, 16 * int(round(n / 16)))
-            at = best(out.time, dur - 1.0, m, out.time, out.time + 8 * 4 * bl + m * bl, out.time)
-            set_loop(c, at, m)
+            r = best_any_length(out.time, dur - 1.0, out.time, out.time + 8 * 4 * bl + 16 * 4 * bl)
+            if r is None:
+                set_loop(c, out.time, 16)
+            else:
+                set_loop(c, r[0], r[1])
+
+
+def dedupe_hot_cues(track: Track) -> None:
+    """No two pads on the same spot: a 'Drop 3' pad on the Mix Out point is useless. The mix cues (Mix In, Mix Out,
+    Out, the in point) win; a freed pad goes to the next drop/chorus that isn't on a pad yet. Loops don't count as
+    duplicates of a cue on the same spot (a loop and a cue do different jobs)."""
+    PRIO = {"mixin": 0, "mixout": 0, "out": 0}
+    hot = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop],
+                 key=lambda c: (PRIO.get(c.kind, 1 if c.slot == 1 else 2), c.slot))
+    kept: list[Cue] = []
+    freed: list[int] = []
+    for c in hot:
+        if any(abs(c.time - k.time) < 0.05 for k in kept):
+            freed.append(c.slot)
+            c.slot = -1                         # stays as a memory cue: still marks the section
+        else:
+            kept.append(c)
+    if not freed:
+        return
+    # drop any memory cue that now duplicates another memory cue at the same spot
+    seen: list[float] = []
+    out = []
+    for c in sorted(track.cues, key=lambda c: (c.slot < 0, c.time)):
+        if c.slot < 0 and not c.is_loop and any(abs(c.time - x) < 0.05 for x in seen):
+            continue
+        out.append(c)
+        if not c.is_loop:
+            seen.append(c.time)
+    track.cues = out
+    spare = [c for c in track.cues if c.slot < 0 and not c.is_loop and c.kind in ("drop", "chorus")
+             and all(abs(c.time - k.time) > 0.05 for k in kept)]
+    for slot, c in zip(sorted(freed), sorted(spare, key=lambda c: c.time)):
+        c.slot = slot
 
 
 def label_mix_vocals(track: Track) -> None:
@@ -805,6 +863,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     retarget_mix_in(track)
     place_out(track)
     place_loops(track)
+    dedupe_hot_cues(track)
     label_mix_vocals(track)
     track.analyzed, track.error, track.reviewed, track.edited, track.grid_edited = True, "", False, False, False
     track.undo_stack.clear()

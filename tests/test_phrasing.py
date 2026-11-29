@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 
 from cueforge.structure import CueSettings, Cue, cues_from_phrases, phrasing_cues
@@ -231,3 +232,57 @@ def test_loops_are_4_or_8_bars_on_the_phrase_grid(tmp_path):
         assert abs(bars - round(bars)) < 1e-6 and round(bars) in (4, 8)
     assert loops[0].time in starts_ok and loops[0].end <= 44.0 + 1e-6
     assert loops[1].time in {156.0, 164.0, 172.0, 180.0}
+
+
+def _cycle_track(tmp_path, cycle_bars):
+    """120 BPM (bar = 2 s). A chord/melody pattern that repeats every `cycle_bars` bars over a steady kick."""
+    from cueforge.features import WAVE_FPS
+    from cueforge.grid import Grid
+    from cueforge.library import Track
+    p = tmp_path / f"c{cycle_bars}.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 240.0, Grid(bpm=120.0, anchor=0.0), True
+    n = int(240 * WAVE_FPS)
+    tt = np.arange(n) / WAVE_FPS
+    st = np.zeros((n, 4), np.float32)
+    st[:, 0] = np.exp(-((tt % 0.5) / 0.5) * 8)                   # kick every beat
+    bar = (tt // 2.0).astype(int) % cycle_bars
+    st[:, 2] = 0.2 + 0.8 * (bar / max(1, cycle_bars - 1))         # mid band steps through the cycle, bar by bar
+    st[:, 1] = 0.3
+    st += 1e-3
+    t._struct, t._wave = st, np.full((n, 3), 120, np.uint8)
+    # intro bars 1-48, drop at bar 49 (96 s), outro at bar 97 (192 s)
+    t.cues = [Cue(0.0, "Intro", "#0f0", "intro"), Cue(64.0, "Mix In -8", "#0f0", "mixin", 0),
+              Cue(96.0, "Drop", "#f00", "drop", 1), Cue(176.0, "Mix Out -8", "#ff0", "mixout", 2),
+              Cue(192.0, "Out", "#f80", "out", 3), Cue(192.0, "Outro", "#f80", "outro"),
+              Cue(64.0, "Loop", "#0ff", "loop", 4, length=8.0), Cue(192.0, "Out Loop", "#0ff", "loop", 5, length=8.0)]
+    return t
+
+
+@pytest.mark.parametrize("cycle", [4, 8, 16])
+def test_loop_length_follows_the_music(tmp_path, cycle):
+    from cueforge.library import place_loops
+    t = _cycle_track(tmp_path, cycle)
+    place_loops(t)
+    lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
+    assert round(lp.length / 2.0) == cycle, f"{cycle}-bar pattern got a {lp.length / 2.0:.0f}-bar loop"
+
+
+def test_no_two_hot_cues_on_the_same_spot():
+    from cueforge.library import dedupe_hot_cues
+    from cueforge.library import Track
+    from pathlib import Path
+    t = Track(path=Path("x.mp3"), size=0, mtime=0)
+    t.cues = [Cue(15.0, "Mix In -8", "#0f0", "mixin", 0), Cue(30.0, "Drop", "#f00", "drop", 1),
+              Cue(163.12, "Mix Out -8", "#ff0", "mixout", 2), Cue(178.1, "Out", "#f80", "out", 3),
+              Cue(17.0, "Loop", "#0ff", "loop", 4, length=7.5), Cue(178.1, "Out Loop", "#0ff", "loop", 5, length=7.5),
+              Cue(90.0, "Drop 2", "#f00", "drop", 6), Cue(163.12, "Drop 3", "#f00", "drop", 7),
+              Cue(140.0, "Drop 2c", "#f00", "drop"),
+              Cue(120.0, "Drop 2b", "#f00", "drop")]                     # memory-cue sections, not on a pad
+    dedupe_hot_cues(t)
+    hot = {c.slot: c for c in t.cues if c.slot >= 0}
+    assert hot[2].name == "Mix Out -8"                                   # the mix cue stays
+    assert not any(c.name == "Drop 3" and c.slot >= 0 for c in t.cues)   # the duplicate is gone from the pads
+    assert hot[7].name == "Drop 2b" and hot[7].time == 120.0             # freed pad goes to an uncovered drop
+    assert 5 in hot and hot[5].is_loop                                   # a loop on the Out point is not a duplicate
