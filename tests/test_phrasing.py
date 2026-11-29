@@ -340,3 +340,10 @@ def test_mostly_sung_track_counts_as_a_song_even_if_rekordbox_says_high(tmp_path
     place_loops(t)
     lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
     assert lp.time == 80.0
+
+
+def test_vocal_heavy_club_track_still_gets_its_loop(tmp_path):
+    from cueforge.library import place_loops
+    t = _pop_track(tmp_path, [(0, 240)], mood="high")          # Sippin' Yak: sung over the whole groove
+    place_loops(t)
+    assert any(c.is_loop and c.time < 96 for c in t.cues)

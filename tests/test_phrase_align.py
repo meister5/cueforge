@@ -227,3 +227,32 @@ def test_extra_drop_pads_come_after_the_in_point_and_are_numbered_in_order():
     assert [c.time for c in hot] == [70.0, 110.0, 150.0]
     assert [c.name for c in hot] == ["Drop", "Drop 2", "Drop 3"]
     assert any(c.time == 42.0 and c.slot < 0 for c in t.cues)          # still marked as a section (memory cue)
+
+
+def test_drop_after_a_build_bar_moves_to_the_bar_the_bass_lands(tmp_path):
+    """XTC: a bass stab bar (43), a thinner build bar (44), full bass from bar 45 on; rekordbox's Chorus phrase
+    says bar 46. Over 2-bar windows bars 45 and 46 look alike; bar by bar it's obviously 45."""
+    t = _track(tmp_path, [(42, 43), (44, 70)], offset_beats=0)
+    n = t._struct.shape[0]
+    tt = np.arange(n) / WAVE_FPS
+    thin = (tt >= 43 * 2.0) & (tt < 44 * 2.0)
+    t._struct[thin, 0], t._struct[thin, 1] = 0.15, 0.08
+    t.rb["phrases"] = [(1, "Intro"), (21, "Up"), (53, "Chorus"), (117, "Up"), (181, "Chorus"), (245, "Down")]
+    starts = [b for b, _ in align_phrases(t)]
+    assert 177 in starts and 181 not in starts
+
+
+def test_one_bar_intro_mixes_in_on_the_kick_and_goes_in_8_bars_later(tmp_path):
+    """Don't Waste My Time / Sippin' Yak: the beat is in by bar 3. 'Mix In -2' is useless; mix in where the kick
+    lands and call the in point 8 bars later."""
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(2, 30), (40, 60)], offset_beats=0)
+    t.duration = 60 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (9, "Chorus"), (113, "Up"), (157, "Chorus")]
+    for b_at in (4.0, 80.0):                                      # in point already on the kick / somewhere late
+        t.cues = [Cue(0.0, "Mix In -2", "#0f0", "mixin", 0), Cue(b_at, "Drop", "#f00", "drop", 1)]
+        retarget_mix_in(t)
+        a = next(c for c in t.cues if c.kind == "mixin")
+        b = next(c for c in t.cues if c.slot == 1)
+        assert (a.time, b.time) == (4.0, 20.0) and a.name.startswith("Mix In -8") and b.name == "In"

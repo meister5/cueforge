@@ -376,6 +376,12 @@ def align_phrases(track: Track) -> list[tuple[int, str]]:
             return None
         return float(bass[i:i + 8].mean() - bass[i - 8:i].mean())
 
+    def rise1(b: int) -> float | None:         # the same, one bar each side
+        i = b - 1
+        if bass is None or i < 4 or i + 4 > len(bass):
+            return None
+        return float(bass[i:i + 4].mean() - bass[i - 4:i].mean())
+
     def contrast(b: int) -> float:
         r = rise(b)
         return abs(r) if r is not None else 0.0
@@ -422,6 +428,14 @@ def align_phrases(track: Track) -> list[tuple[int, str]]:
             if (best_b != b and best_r >= CLEAR and (here is None or best_r - here >= 0.5 * CLEAR)
                     and prev_b < best_b < nxt_b):
                 b = best_b
+            elif here is not None:
+                # a build bar right before the drop makes 2-bar windows on either side of it look alike: bar by
+                # bar, the drop is the bar where the low end jumps, and the bar after it barely changes
+                r1 = {c: rise1(c) for c in (b - 4, b, b + 4)}
+                cand = max((c for c in r1 if r1[c] is not None and c != b), key=lambda c: r1[c], default=None)
+                if (cand is not None and r1[b] is not None and r1[cand] >= CLEAR
+                        and r1[cand] - r1[b] >= CLEAR and (rise(cand) or 0) >= CLEAR and prev_b < cand < nxt_b):
+                    b = cand
         fixed.append((b, label))
     return fixed
 
@@ -513,14 +527,19 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
         if drop_i >= len(beats) - 8 or beats[drop_i] > latest:
             return
     elif cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest:
-        return                                  # the current in point is already an earlier/equal real drop
+        drop_i = cur_i                          # the current in point is already an earlier/equal real drop
+    b_name = "Drop"
+    if drop_i - first < 16 and drop_i + lead < len(beats) - 8:
+        # the beat is in within 4 bars: there's nothing to mix over before it, so mix in on the kick and call the
+        # in point a full mix length later (still on the phrase grid, counted from the kick)
+        first, drop_i, b_name = drop_i, drop_i + lead, "In"
     lead = min(lead, drop_i - first) if drop_i - first >= 8 else lead
     t_drop = round(float(beats[drop_i]), 4)
     from .structure import COLORS
     if b is None:
         b = Cue(time=t_drop, name="Drop", color=COLORS["red"], kind="drop", slot=1)
         track.cues.append(b)
-    b.time, b.name, b.kind, b.color = t_drop, "Drop", "drop", COLORS["red"]
+    b.time, b.name, b.kind, b.color = t_drop, b_name, "drop", COLORS["red"]
     a.time = round(float(beats[max(0, drop_i - lead)]), 4)
     a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{(drop_i - max(0, drop_i - lead)) // 4}"
     # a later hot cue that now duplicates the in point is dropped
@@ -629,7 +648,9 @@ def place_loops(track: Track) -> None:
     # rekordbox's "mid"/"low" phrase moods are verse/chorus songs (pop, hip-hop); "high" is club music
     # ... and a track that's sung most of the way through is a song whatever rekordbox's mood says (dance-pop,
     # reggaeton): club tracks are sung < 75 % of the time (tech house test set median 44 %), songs > 75 % (85 %)
-    pop = str((track.rb or {}).get("mood", "")) in ("mid", "low") or (track.vocal_share() or 0.0) >= 0.75
+    song = str((track.rb or {}).get("mood", "")) in ("mid", "low")
+    pop = song or (track.vocal_share() or 0.0) >= 0.75     # vocal-heavy club tracks: prefer instrumental loops,
+    #                                                         but still loop the vocal if that's all there is
     # section starts (rekordbox phrases / detected sections), used to keep loops phrase-aligned
     bounds = sorted({round(c.time, 3) for c in track.cues
                      if c.kind not in ("mixin", "mixout", "loop", "custom") and not c.is_loop})
@@ -728,7 +749,7 @@ def place_loops(track: Track) -> None:
                 break
             if not free_spot(d):
                 continue
-            if pop:
+            if song:
                 fv = track.vocal_fraction(float(d), float(beats[min(len(beats) - 1, i + n)]))
                 if fv is not None and fv > 0.4:
                     continue                    # verse/chorus songs: never loop a sung line
