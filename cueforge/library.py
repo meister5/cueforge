@@ -854,6 +854,10 @@ def dedupe_hot_cues(track: Track) -> None:
              and (in_pt is None or c.time > in_pt + 0.05)]
     for slot, c in zip(sorted(freed), sorted(spare, key=lambda c: c.time)):
         c.slot = slot
+    if is_mix:   # G before H in time order
+        gh = sorted([c for c in track.cues if c.slot in (6, 7) and not c.is_loop], key=lambda c: c.time)
+        for slot, c in zip(sorted(c.slot for c in gh), gh):
+            c.slot = slot
     _renumber_drops(track)
 
 
