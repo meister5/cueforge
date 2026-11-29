@@ -134,3 +134,20 @@ def test_legacy_npz_fixed_once_on_load(tmp_path):
     t3 = Track(path=t.path, size=t.size, mtime=t.mtime)
     t3.load_cached()
     assert abs(int(np.argmax(t3.wave[:, 0])) - 100 * WAVE_FPS) <= 1
+
+
+def test_cache_survives_rekordbox_touching_the_file(tmp_path, monkeypatch):
+    """rekordbox rewrites tags in place when it loads a track: same size, new mtime. Keep the analysis."""
+    import os
+    import cueforge.library as L
+    from cueforge.grid import Grid
+    monkeypatch.setattr(L, "cache_dir", lambda: tmp_path)
+    p = tmp_path / "a.m4a"
+    p.write_bytes(b"0" * 500)
+    t = L.Track(path=p, size=500, mtime=p.stat().st_mtime)
+    t.duration, t.grid, t.analyzed = 10.0, Grid(bpm=120.0, anchor=0.0), True
+    t.save()
+    (tmp_path / f"{t.cache_key}.npz").write_bytes(b"x")
+    os.utime(p, (p.stat().st_atime + 999, p.stat().st_mtime + 999))
+    t2 = L.Track(path=p, size=500, mtime=p.stat().st_mtime)
+    assert t2.load_cached()

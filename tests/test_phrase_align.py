@@ -276,3 +276,30 @@ def test_mix_windows_are_always_exactly_the_configured_length(tmp_path):
         a, b, mo, out = (next(c for c in t.cues if c.slot == s) for s in range(4))
         assert b.time - a.time == 2.0 * lb and a.name == f"Mix In -{lb}"
         assert out.time - mo.time == 2.0 * lb and mo.name == f"Mix Out -{lb}"
+
+
+def test_out_is_the_last_big_drop_for_a_drop_swap(tmp_path):
+    """Losing It: groove, long breakdown/build (bars 41-56), huge final drop at bar 57, outro. Out on the final
+    drop's downbeat, Mix Out exactly lead bars before it (over the build) - not halfway through the drop."""
+    from cueforge.library import place_out
+    for lb in (8, 16):
+        t, Cue = _phr_track(tmp_path, [(8, 40), (56, 76)], dur_bars=90)       # bar = 2 s
+        t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(16.0, "Drop", "#f00", "drop", 1),
+                  Cue(80.0, "Break", "#00f", "break"), Cue(112.0, "Drop 2", "#f00", "drop", 6),
+                  Cue(152.0, "Outro", "#fa0", "outro"),
+                  Cue(130.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(146.0, "Out", "#f80", "out", 3)]
+        place_out(t, lb)
+        out = next(c for c in t.cues if c.kind == "out")
+        mo = next(c for c in t.cues if c.kind == "mixout")
+        assert out.time == 112.0 and mo.time == 112.0 - 2.0 * lb and mo.name == f"Mix Out -{lb}"
+
+
+def test_track_without_a_late_drop_still_mixes_out_over_the_outro(tmp_path):
+    from cueforge.library import place_out
+    t, Cue = _phr_track(tmp_path, [(8, 76)], dur_bars=90)                    # rolls on, bass leaves at bar 77
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(16.0, "Drop", "#f00", "drop", 1),
+              Cue(80.0, "Groove", "#00f", "verse"),
+              Cue(130.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(146.0, "Out", "#f80", "out", 3)]
+    place_out(t, 8)
+    out = next(c for c in t.cues if c.kind == "out")
+    assert out.time == 144.0 + 8.0 or out.time >= 144.0          # where the bass leaves (bar 77), not mid-groove

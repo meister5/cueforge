@@ -311,7 +311,9 @@ class Track:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             return False
-        if d.get("version") not in COMPATIBLE_VERSIONS or d.get("size") != self.size or abs(d.get("mtime", 0) - self.mtime) > 2:
+        # same size = same audio: rekordbox rewrites tags in place (new mtime, same size) when it loads a track, and
+        # that must not throw the analysis away
+        if d.get("version") not in COMPATIBLE_VERSIONS or d.get("size") != self.size:
             return False
         if not (cache_dir() / f"{self.cache_key}.npz").exists():
             return False
@@ -553,12 +555,15 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
 
 
 def place_out(track: Track, lead_bars: int = 8) -> None:
-    """Put the phrasing Out point (and Mix Out before it) on the phrase grid.
+    """Put the phrasing Out point (and Mix Out before it) where the next track can take over.
 
-    When rekordbox has no Outro phrase after the last drop, the Out point fell back to "8 bars before the end of the
-    file", which can land mid-phrase. Instead: the last section's start plus whole 8-bar blocks, preferring the block
-    where the bass clearly drops out (where the outro really starts), else the latest block that still leaves 16
-    bars to mix out over."""
+    Drop swap first: if the track has a big drop in its second half (the bass slams back after a breakdown/build),
+    Out is that drop's downbeat and Mix Out sits lead_bars before it, over the build. The next track's own build
+    (its Mix In → Drop) plays over this one's, and on the downbeat the NEW track drops instead of this one. That is
+    the mix that works with "hit A when the other track hits C": nothing collides with this track's big drop.
+
+    Otherwise (no late drop: the track just rolls out): Out on the phrase grid where the bass leaves for the outro,
+    else the last 8-bar block that still leaves 16 bars to mix out over."""
     g = track.grid
     out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
     if g is None or out is None:
@@ -570,36 +575,55 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
     if len(beats) < 64:
         return
     nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
-    on_phrase = any(abs(out.time - x) < 0.05 for x in secs)   # rekordbox outro / section end: keep Out
-    base = max([x for x in secs if x < out.time], default=None)
-    if not on_phrase and base is None:
-        return
-    cands = [] if on_phrase else list(range(nb_(base) + 32, len(beats) - 32 + 1, 32))   # leave >= 8 bars after
-    roomy = [c for c in cands if c <= len(beats) - 64]                # >= 16 bars: the no-evidence choice
-    if not on_phrase and not cands:
-        return
-    F = _beat_features(track, beats) if not on_phrase else None
-    pick = nb_(out.time) if on_phrase else (roomy or cands)[-1]
-    if F is not None and len(F) > 16:
-        bass = F[:, [0, 1, 4, 5]].mean(1)
-
-        def fall(i):
-            return float(bass[i - 8:i].mean() - bass[i:i + 8].mean()) if 8 <= i <= len(bass) - 8 else -1e9
-        all_r = np.array([abs(fall(i)) for i in range(8, len(bass) - 8, 4)] or [0.0])
-        clear = max(0.5, 0.35 * float(np.percentile(all_r, 98)))
-        best = max(cands, key=fall)
-        if fall(best) >= clear:
-            pick = best
-    mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
     lead = 4 * max(1, int(lead_bars))           # the configured mix length (8 bars by default)
+    mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
     mi = next((c for c in track.cues if c.kind == "mixin" and c.slot >= 0), None)
     inp = min((c for c in track.cues if mi is not None and c.slot >= 0 and not c.is_loop
                and c.time > mi.time + 0.05 and c.kind not in ("mixout", "out")), key=lambda c: c.time, default=None)
-    new_out = round(float(beats[pick]), 4)
-    out.time = new_out
+    floor_i = nb_(inp.time) + 32 if inp is not None else 0      # mix out starts >= 8 bars after the in point
+    F = _beat_features(track, beats)
+    bass = F[:, [0, 1, 4, 5]].mean(1) if F is not None and len(F) > 16 else None
+
+    def rise(i):   # bass after vs before, 2 bars each side
+        return float(bass[i:i + 8].mean() - bass[i - 8:i].mean()) if bass is not None and 8 <= i <= len(bass) - 8 else -1e9
+
+    def fall(i):
+        return -rise(i)
+
+    clear = None
+    if bass is not None:
+        all_r = np.array([abs(rise(i)) for i in range(8, len(bass) - 8, 4)] or [0.0])
+        clear = max(0.5, 0.35 * float(np.percentile(all_r, 98)))
+
+    pick = None
+    # 1. drop swap: the last big drop in the second half, after a real breakdown (bass low over the build)
+    if bass is not None:
+        typical = float(np.median(bass))
+        for x in reversed(secs):
+            i = nb_(x)
+            if x < 0.5 * dur or i - lead < floor_i or i > len(beats) - 16:
+                continue
+            build = bass[max(0, i - lead):i]
+            if rise(i) >= clear and len(build) and float(np.median(build)) < typical - 0.5 * clear:
+                pick = i
+                break
+    if pick is None:
+        on_phrase = any(abs(out.time - x) < 0.05 for x in secs)   # rekordbox outro / section end: keep Out
+        base = max([x for x in secs if x < out.time], default=None)
+        if not on_phrase and base is None:
+            return
+        cands = [] if on_phrase else list(range(nb_(base) + 32, len(beats) - 32 + 1, 32))   # leave >= 8 bars after
+        roomy = [c for c in cands if c <= len(beats) - 64]                # >= 16 bars: the no-evidence choice
+        if not on_phrase and not cands:
+            return
+        pick = nb_(out.time) if on_phrase else (roomy or cands)[-1]
+        if not on_phrase and bass is not None:
+            best = max(cands, key=fall)
+            if fall(best) >= clear:
+                pick = best
+    out.time = round(float(beats[pick]), 4)
     if mo is not None:
         j = max(0, pick - lead)
-        floor_i = nb_(inp.time) + 32 if inp is not None else 0      # mix out starts >= 8 bars after the in point
         if j < floor_i:
             # too close: push Out later on the phrase grid if the track has room, else keep the full lead anyway
             later = [c for c in range(pick, len(beats) - 32 + 1, 32) if c - lead >= floor_i]
