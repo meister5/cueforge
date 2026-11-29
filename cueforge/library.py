@@ -596,7 +596,7 @@ def place_loops(track: Track) -> None:
                 sc += 0.4
                 parts.append("off-phrase")
         if not (a_pref - 0.05 <= t0 and t1 <= b_pref + 0.05):
-            sc += 0.15
+            sc += 0.6      # a loop is for blending: outside the mix window only if nothing in it loops cleanly
         if dbg:
             print(f"    loop @ {t0:7.2f}-{t1:7.2f}: score {sc:.2f}  " + " ".join(parts))
         return sc
