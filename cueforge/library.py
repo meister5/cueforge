@@ -599,12 +599,15 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
     # 1. drop swap: the last big drop in the second half, after a real breakdown (bass low over the build)
     if bass is not None:
         typical = float(np.median(bass))
-        for x in reversed(secs):
-            i = nb_(x)
-            if x < 0.5 * dur or i - lead < floor_i or i > len(beats) - 16:
+        # every 4-bar line of the phrase grid (anchored on the in point / first section), not just marked sections:
+        # the big final drop often has no section marker of its own
+        anchor = nb_(inp.time) if inp is not None else (nb_(secs[0]) if secs else 0)
+        for i in range(len(beats) - 16, anchor, -1):
+            if (i - anchor) % 16 or beats[i] < 0.5 * dur or i - lead < floor_i:
                 continue
-            build = bass[max(0, i - lead):i]
-            if rise(i) >= clear and len(build) and float(np.median(build)) < typical - 0.5 * clear:
+            build = bass[max(0, i - 32):i]                       # the 8 bars right before it
+            if rise(i) >= clear and len(build) and float(build.mean()) < typical - 0.5 * clear \
+                    and float(bass[i:i + 16].mean()) >= typical - 0.25 * clear:   # and it really drops (full bass after)
                 pick = i
                 break
     if pick is None:
