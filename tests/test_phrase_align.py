@@ -95,8 +95,8 @@ def _phr_track(tmp_path, bass_bars, dur_bars=100):
 
 def test_out_point_snaps_to_phrase_grid_where_bass_leaves(tmp_path):
     from cueforge.library import place_out
-    # last drop starts at bar 56 (112 s); bass leaves at bar 88 (176 s) = 32 bars later; track is 100 bars
-    t, Cue = _phr_track(tmp_path, [(24, 40), (56, 88)])
+    # no breakdown/late drop (so no drop swap): bass rolls from bar 25 and leaves at bar 88 (176 s); 100 bars
+    t, Cue = _phr_track(tmp_path, [(24, 88)])
     t.cues = [Cue(112.0, "Drop 2", "#f00", "drop", 6), Cue(112.0, "Drop 2", "#f00", "drop"),
               Cue(162.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(178.0, "Out", "#f80", "out", 3)]  # off-grid fallback
     place_out(t)

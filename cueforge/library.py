@@ -602,16 +602,18 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
         # every 4-bar line of the phrase grid (anchored on the in point / first section), not just marked sections:
         # the big final drop often has no section marker of its own
         anchor = nb_(inp.time) if inp is not None else (nb_(secs[0]) if secs else 0)
-        for i in range(len(beats) - 16, anchor, -1):
-            if (i - anchor) % 16 or beats[i] < 0.5 * dur or i - lead < floor_i:
+        jumps = {}
+        for i in range(anchor, len(beats) - 16):
+            if (i - anchor) % 16 or beats[i] < 0.5 * dur or i - lead < floor_i or i < 16:
                 continue
-            build = bass[max(0, i - 32):i]                       # the 8 bars right before it
-            after = float(bass[i:i + 16].mean())
-            # against the whole 8-bar build (a long riser creeps up, so the last 2 bars alone hide the drop)
-            if len(build) and float(build.mean()) < typical - 0.5 * clear and after >= typical - 0.25 * clear \
-                    and after - float(build.mean()) >= 0.6 * clear and rise(i) > 0:
-                pick = i
-                break
+            before, after = float(bass[i - 16:i].mean()), float(bass[i:i + 16].mean())
+            if after >= typical - 0.25 * clear and after - before >= 0.6 * clear:   # full bass lands here
+                jumps[i] = after - before
+        if jumps:
+            # the latest drop that hits (nearly) as hard as the biggest one in the back half: the final drop,
+            # never the bar after it
+            top = max(jumps.values())
+            pick = max(i for i, j in jumps.items() if j >= 0.8 * top)
     if pick is None:
         on_phrase = any(abs(out.time - x) < 0.05 for x in secs)   # rekordbox outro / section end: keep Out
         base = max([x for x in secs if x < out.time], default=None)
