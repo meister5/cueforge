@@ -319,3 +319,32 @@ def test_drop_after_a_slow_riser_is_still_the_out_point(tmp_path):
               Cue(200.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(224.0, "Out", "#f80", "out", 3)]
     place_out(t, 8)
     assert next(c for c in t.cues if c.kind == "out").time == 208.0
+
+
+def test_12_bar_intro_with_16_bar_mixes_gets_an_8_bar_mix_in_on_the_drop(tmp_path):
+    """LEFT TO RIGHT: drop at bar 13 after a 12-bar intro, breakdown at bar 29. Not 'Mix In on the drop, In point in
+    the breakdown' - an 8-bar Mix In landing on the real drop."""
+    from cueforge.library import retarget_mix_in, enforce_mix_lengths
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(12, 28), (44, 70)], offset_beats=0)
+    t.duration = 72 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (49, "Chorus"), (81, "Chorus"), (113, "Up"), (177, "Chorus"), (209, "Outro")]
+    t.cues = [Cue(0.0, "Mix In -16", "#0f0", "mixin", 0), Cue(24.0, "Drop", "#f00", "drop", 1)]
+    retarget_mix_in(t, 16)
+    enforce_mix_lengths(t, 16)
+    a = next(c for c in t.cues if c.kind == "mixin")
+    b = next(c for c in t.cues if c.slot == 1)
+    assert (a.time, b.time) == (8.0, 24.0) and a.name.startswith("Mix In -8") and b.name == "Drop"
+
+
+def test_prefers_a_drop_with_a_full_runway_over_an_earlier_one_without(tmp_path):
+    """Fancy Footwork: a bass hit at bar 8 (7-bar runway) and a proper drop at bar 25 (24 bars in)."""
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(7, 16), (24, 60)], offset_beats=0)
+    t.duration = 120 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (29, "Chorus"), (65, "Down"), (97, "Chorus"), (161, "Chorus")]
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(14.0, "Drop", "#f00", "drop", 1)]
+    retarget_mix_in(t, 8)
+    b = next(c for c in t.cues if c.slot == 1)
+    assert b.time == 48.0 and b.name == "Drop"

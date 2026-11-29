@@ -529,14 +529,19 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
         drop_i = first + lead
         if drop_i >= len(beats) - 8 or beats[drop_i] > latest:
             return
-    elif cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest:
-        drop_i = cur_i                          # the current in point is already an earlier/equal real drop
+    elif (cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest
+          and (cur_i - first >= lead or drop_i - first < lead)):
+        drop_i = cur_i              # the current in point is an earlier real drop with as good a runway: keep it
     b_name = "Drop"
-    if drop_i - first < lead and drop_i + lead < len(beats) - 8:
-        # the beat is in within 4 bars: there's nothing to mix over before it, so mix in on the kick and call the
-        # in point a full mix length later (still on the phrase grid, counted from the kick)
+    mix = lead
+    if drop_i - first < lead and lead > 32 and drop_i - first >= 32:
+        mix = 32        # 16-bar mixes, but the intro is only 8-15 bars: an 8-bar mix in (still on the drop)
+    elif drop_i - first < min(lead, 32) and drop_i + lead < len(beats) - 8:
+        # under 8 bars of intro: nothing to mix over before the beat, so mix in on the kick and call the in point a
+        # full mix length later (still on the phrase grid, counted from the kick)
         first, drop_i, b_name = drop_i, drop_i + lead, "In"
-    # strict: the mix is always exactly the configured length (8 bars by default), never "-3" or "-7"
+    lead = mix
+    # strict: the mix is always exactly 8 or 16 bars, never "-3" or "-7"
     t_drop = round(float(beats[drop_i]), 4)
     from .structure import COLORS
     if b is None:
@@ -681,7 +686,9 @@ def enforce_mix_lengths(track: Track, lead_bars: int = 8) -> None:
     b = next((c for c in track.cues if c.slot == 1 and not c.is_loop), None)
     if a is not None and b is not None:
         ia, ib = nb_(a.time), nb_(b.time)
-        if ib - ia != lead:
+        if ib - ia == 32 and lead > 32:
+            lead = 32                     # an 8-bar mix in on a short intro (16-bar setting) is deliberate
+        elif ib - ia != lead:
             if ib - lead >= 0:
                 ia = ib - lead
             elif ib + lead < len(beats) - 8:
@@ -692,6 +699,7 @@ def enforce_mix_lengths(track: Track, lead_bars: int = 8) -> None:
                 b.name, b.kind, b.color = "In", "drop", COLORS["red"]
             a.time, b.time = round(float(beats[ia]), 4), round(float(beats[ib]), 4)
         a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{lead // 4}"
+    lead = 4 * max(1, int(lead_bars))
     mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
     out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
     if mo is not None and out is not None:
