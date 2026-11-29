@@ -98,6 +98,11 @@ class Track:
             self._vox = (key, t, lv)
         return self._vox[1], self._vox[2]
 
+    def vocal_share(self) -> float | None:
+        """Share of the whole track where rekordbox hears vocals (None = unknown)."""
+        vc = self.vocal_curve()
+        return None if vc is None else float((vc[1] >= VOCAL_LEVEL).mean())
+
     def vocal_fraction(self, t0: float, t1: float) -> float | None:
         """Share of [t0, t1) where rekordbox hears vocals (None = unknown)."""
         vc = self.vocal_curve()
@@ -622,7 +627,9 @@ def place_loops(track: Track) -> None:
 
     dbg = os.environ.get("CUEFORGE_DEBUG_LOOPS")
     # rekordbox's "mid"/"low" phrase moods are verse/chorus songs (pop, hip-hop); "high" is club music
-    pop = str((track.rb or {}).get("mood", "")) in ("mid", "low")
+    # ... and a track that's sung most of the way through is a song whatever rekordbox's mood says (dance-pop,
+    # reggaeton): club tracks are sung < 75 % of the time (tech house test set median 44 %), songs > 75 % (85 %)
+    pop = str((track.rb or {}).get("mood", "")) in ("mid", "low") or (track.vocal_share() or 0.0) >= 0.75
     # section starts (rekordbox phrases / detected sections), used to keep loops phrase-aligned
     bounds = sorted({round(c.time, 3) for c in track.cues
                      if c.kind not in ("mixin", "mixout", "loop", "custom") and not c.is_loop})

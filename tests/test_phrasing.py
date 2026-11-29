@@ -328,6 +328,15 @@ def test_pop_loop_dropped_when_everything_is_vocal(tmp_path):
 
 def test_club_track_may_loop_a_vocal(tmp_path):
     from cueforge.library import place_loops
-    t = _pop_track(tmp_path, [(0, 240)], mood="high")
+    t = _pop_track(tmp_path, [(40, 130)], mood="high")   # vocal hook over the mix-in, ~40 % of the track
     place_loops(t)
     assert any(c.is_loop and c.time < 96 for c in t.cues)
+
+
+def test_mostly_sung_track_counts_as_a_song_even_if_rekordbox_says_high(tmp_path):
+    from cueforge.library import place_loops
+    # 'high' mood but sung 85% of the time (dance-pop / reggaeton): the instrumental gap at 80-88 s wins
+    t = _pop_track(tmp_path, [(0, 80), (88, 240)], mood="high")
+    place_loops(t)
+    lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
+    assert lp.time == 80.0
