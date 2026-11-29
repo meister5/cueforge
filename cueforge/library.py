@@ -541,6 +541,8 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
         # full mix length later (still on the phrase grid, counted from the kick)
         first, drop_i, b_name = drop_i, drop_i + lead, "In"
     lead = mix
+    if b_name == "Drop" and (rise(drop_i) or 0) < clear:
+        b_name = "In"           # full-on track, no real drop here: it's a phrase swap, don't promise a drop
     # strict: the mix is always exactly 8 or 16 bars, never "-3" or "-7"
     t_drop = round(float(beats[drop_i]), 4)
     from .structure import COLORS
