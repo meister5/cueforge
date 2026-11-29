@@ -780,13 +780,18 @@ def dedupe_hot_cues(track: Track) -> None:
                  key=lambda c: (PRIO.get(c.kind, 1 if c.slot == 1 else 2), c.slot))
     kept: list[Cue] = []
     freed: list[int] = []
+    in_pt0 = next((c.time for c in hot if c.slot == 1), None)
+    is_mix = any(c.kind == "mixin" for c in hot)
     for c in hot:
-        if any(abs(c.time - k.time) < 0.05 for k in kept):
+        extra = c.slot >= 4 and c.kind in ("drop", "chorus")
+        before_in = is_mix and extra and in_pt0 is not None and c.time < in_pt0 - 0.05
+        if before_in or any(abs(c.time - k.time) < 0.05 for k in kept):
             freed.append(c.slot)
             c.slot = -1                         # stays as a memory cue: still marks the section
         else:
             kept.append(c)
     if not freed:
+        _renumber_drops(track)
         return
     # drop any memory cue that now duplicates another memory cue at the same spot
     seen: list[float] = []
@@ -806,6 +811,18 @@ def dedupe_hot_cues(track: Track) -> None:
              and (in_pt is None or c.time > in_pt + 0.05)]
     for slot, c in zip(sorted(freed), sorted(spare, key=lambda c: c.time)):
         c.slot = slot
+    _renumber_drops(track)
+
+
+def _renumber_drops(track: Track) -> None:
+    """Phrasing pads: the in point is "Drop"/"Chorus", later drop pads "Drop 2", "Drop 3"… in time order."""
+    if not any(c.kind == "mixin" and c.slot >= 0 for c in track.cues):
+        return
+    for kind, label in (("drop", "Drop"), ("chorus", "Chorus")):
+        pads = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop and c.kind == kind],
+                      key=lambda c: c.time)
+        for k, c in enumerate(pads):
+            c.name = label if k == 0 else f"{label} {k + 1}"
 
 
 def label_mix_vocals(track: Track) -> None:

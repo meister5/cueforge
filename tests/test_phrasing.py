@@ -283,8 +283,8 @@ def test_no_two_hot_cues_on_the_same_spot():
     dedupe_hot_cues(t)
     hot = {c.slot: c for c in t.cues if c.slot >= 0}
     assert hot[2].name == "Mix Out -8"                                   # the mix cue stays
-    assert not any(c.name == "Drop 3" and c.slot >= 0 for c in t.cues)   # the duplicate is gone from the pads
-    assert hot[7].name == "Drop 2b" and hot[7].time == 120.0             # freed pad goes to an uncovered drop
+    assert not any(c.kind == "drop" and c.slot >= 0 and abs(c.time - 163.12) < 0.05 for c in t.cues)  # dup gone
+    assert hot[7].time == 120.0 and hot[7].name == "Drop 3"              # freed pad -> uncovered drop, renumbered
     assert 5 in hot and hot[5].is_loop                                   # a loop on the Out point is not a duplicate
 
 

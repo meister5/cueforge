@@ -211,3 +211,19 @@ def test_freed_pad_never_lands_on_a_loop_or_before_the_in_point():
     dedupe_hot_cues(t)
     hot = {c.slot: c for c in t.cues if c.slot >= 0}
     assert hot[6].name == "Drop 2"                                     # not "Drop 1" on the loop / before the drop
+
+
+def test_extra_drop_pads_come_after_the_in_point_and_are_numbered_in_order():
+    from pathlib import Path
+    from cueforge.library import Track, dedupe_hot_cues
+    from cueforge.structure import Cue
+    t = Track(path=Path("x.mp3"), size=0, mtime=0)
+    t.cues = [Cue(42.0, "Drop 2", "#f00", "drop", 6),                 # before the in point: confusing
+              Cue(56.0, "Mix In -8", "#0f0", "mixin", 0), Cue(70.0, "Drop", "#f00", "drop", 1),
+              Cue(150.0, "Drop 3", "#f00", "drop", 7), Cue(110.0, "Drop 4", "#f00", "drop"),
+              Cue(200.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(214.0, "Out", "#f80", "out", 3)]
+    dedupe_hot_cues(t)
+    hot = sorted([c for c in t.cues if c.slot >= 0 and c.kind == "drop"], key=lambda c: c.time)
+    assert [c.time for c in hot] == [70.0, 110.0, 150.0]
+    assert [c.name for c in hot] == ["Drop", "Drop 2", "Drop 3"]
+    assert any(c.time == 42.0 and c.slot < 0 for c in t.cues)          # still marked as a section (memory cue)
