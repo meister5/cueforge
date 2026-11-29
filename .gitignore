@@ -9,3 +9,9 @@ models/*.onnx
 !models/.gitkeep
 .pytest_cache/
 *.xml.tmp
+
+# AI planning / workflow scratch
+docs/superpowers/
+.superpowers/
+build_new/
+dist_new/
