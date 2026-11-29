@@ -160,7 +160,7 @@ def test_place_loops_avoids_fade_and_vocals(tmp_path):
     lp, olp = t.cues[4], t.cues[5]
     # on the 4-bar phrase grid (0, 8, 16 s), not in the fade (0-8 s), not over the vocal (8-12 s): 16 s
     assert lp.time == 16.0 and abs(lp.length - 8.0) < 1e-6
-    assert olp.time == 200.0                       # outro start is clean
+    assert olp.time == 208.0                       # next phrase-grid spot after the Out cue (never on it)
 
 
 def test_loop_prefers_repeating_groove_over_build(tmp_path):
@@ -286,3 +286,14 @@ def test_no_two_hot_cues_on_the_same_spot():
     assert not any(c.name == "Drop 3" and c.slot >= 0 for c in t.cues)   # the duplicate is gone from the pads
     assert hot[7].name == "Drop 2b" and hot[7].time == 120.0             # freed pad goes to an uncovered drop
     assert 5 in hot and hot[5].is_loop                                   # a loop on the Out point is not a duplicate
+
+
+def test_loops_never_sit_on_a_hot_cue_except_mix_in(tmp_path):
+    from cueforge.library import place_loops
+    t = _cycle_track(tmp_path, 4)
+    place_loops(t)
+    hot_t = [c.time for c in t.cues if c.slot >= 0 and not c.is_loop and c.kind != "mixin"]
+    for lp in (c for c in t.cues if c.is_loop):
+        assert all(abs(lp.time - h) > 0.05 for h in hot_t), f"{lp.name} sits on a hot cue at {lp.time}"
+    out_loop = max((c for c in t.cues if c.is_loop), key=lambda c: c.time)
+    assert out_loop.time > 192.0                      # moved off the Out cue, onto the next phrase-grid spot

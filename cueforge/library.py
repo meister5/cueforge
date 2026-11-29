@@ -686,12 +686,22 @@ def place_loops(track: Track) -> None:
 
     grid_starts = phrase_grid()
 
+    # a loop never sits on another pad's spot (a cue and a loop on one bar is a wasted pad), except Mix In / the
+    # very start of the track, where "jump here, loop if you need more time" is exactly what you want
+    taken = [h.time for h in hot if h.kind != "mixin"]
+    ok_on = [float(downs[0])] + [h.time for h in hot if h.kind == "mixin"]
+
+    def free_spot(d: float) -> bool:
+        return any(abs(d - x) < 0.05 for x in ok_on) or all(abs(d - x) >= 0.05 for x in taken)
+
     def scored(a: float, b: float, n: int, a_pref: float, b_pref: float) -> tuple[float, float] | None:
         cands = []
         for d in grid_starts:
             i = nb(d)
             if i + n >= len(beats):
                 break
+            if not free_spot(d):
+                continue
             if d >= a - 0.05 and beats[i + n] <= b + 0.05:
                 cands.append((score(i, n, a_pref, b_pref), d))
         return min(cands) if cands else None
@@ -739,7 +749,7 @@ def place_loops(track: Track) -> None:
                 continue
             r = best_any_length(out.time, dur - 1.0, out.time, out.time + 8 * 4 * bl + 16 * 4 * bl)
             if r is None:
-                set_loop(c, out.time, 16)
+                track.cues = [x for x in track.cues if x is not c]    # no free 4-bar phrase in the outro
             else:
                 set_loop(c, r[0], r[1])
 
