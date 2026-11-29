@@ -54,6 +54,19 @@ def column_heights(dw: DisplayWave, t_left: float, t_right: float, columns: int)
     if columns <= 0 or not dw.mips or t_right <= t_left:
         return out
     span = (t_right - t_left) / columns * dw.fps          # level-0 entries per column
+    if span < 1.0:
+        # zoomed in past the data's resolution: blend between neighbouring entries (no blocky steps)
+        L = dw.mips[0]
+        n = len(L)
+        centres = t_left + (np.arange(columns) + 0.5) * (t_right - t_left) / columns
+        pos = (centres - dw.t0) * dw.fps - 0.5
+        inside = (centres >= dw.t0) & (centres < dw.t0 + dw.duration)
+        i0 = np.clip(np.floor(pos).astype(np.int64), 0, n - 1)
+        i1 = np.clip(i0 + 1, 0, n - 1)
+        fr = np.clip(pos - np.floor(pos), 0.0, 1.0)[:, None].astype(np.float32)
+        out = (L[i0] * (1 - fr) + L[i1] * fr).astype(np.float32)
+        out[~inside] = 0
+        return out
     k = int(np.clip(np.floor(np.log2(max(span, 1.0))), 0, len(dw.mips) - 1))
     L = dw.mips[k]
     n = len(L)

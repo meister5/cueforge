@@ -62,3 +62,10 @@ def test_long_track_is_fast():
     for k in range(100):
         column_heights(dw, 1000 + k, 1010 + k, 2000)
     assert time.perf_counter() - s < 0.2
+
+
+def test_zoomed_in_past_resolution_interpolates():
+    a = np.array([[0, 0, 0], [1, 1, 1]], np.float32)          # entries centred at 0.5 s and 1.5 s
+    dw = DisplayWave.from_array(a, fps=1, t0=0)
+    h = column_heights(dw, 0.5, 1.5, 4)                        # column centres 0.625, 0.875, 1.125, 1.375
+    assert np.allclose(h[:, 0], [0.125, 0.375, 0.625, 0.875])
