@@ -20,9 +20,10 @@ from .paths import cache_dir
 from .structure import (Cue, CueSettings, Segment, assign_slots, bar_features, cues_from_phrases, find_segments,
                         generate_cues)
 
-ANALYSIS_VERSION = 7
-# cache versions that still load: v6 only lacks rekordbox's 3-band waveform (falls back to CueForge's own)
-COMPATIBLE_VERSIONS = {6, 7}
+ANALYSIS_VERSION = 8
+# cache versions that still load: v6 lacks rekordbox's 3-band waveform (falls back to CueForge's own);
+# v6/v7 waveform arrays use the old, slightly slow timebase and are corrected on load (see _load_arrays)
+COMPATIBLE_VERSIONS = {6, 7, 8}
 VOCAL_LEVEL = 1            # rekordbox vocal level (0-4) counted as "vocals"
 VOCAL_WINDOW_SHARE = 0.25  # a mix window "has vocals" when at least this share of it does
 SR = beatmodel.SR
@@ -53,6 +54,7 @@ class Track:
     _struct: np.ndarray | None = None
     _vox: tuple | None = None
     _rbwave: np.ndarray | None = None
+    cache_version: int = 0      # analysis version the cached results were made with
     undo_stack: list = field(default_factory=list)
     redo_stack: list = field(default_factory=list)
 
@@ -158,6 +160,44 @@ class Track:
                 self._wave = z["wave"]
                 self._struct = (10.0 ** z["struct"].astype(np.float32)).astype(np.float32)
                 self._rbwave = z["rbwave"] if "rbwave" in z.files else None
+                exact = "timebase" in z.files
+            if not exact:
+                # cached before v1.4.2: frames were 0.23 % slow (drifting ~140 ms per minute) -> fix and rewrite
+                from .features import legacy_timebase_fix
+                self._wave = legacy_timebase_fix(self._wave)
+                self._struct = legacy_timebase_fix(self._struct)
+                self._write_arrays()
+
+    def _write_arrays(self) -> None:
+        arrays = {"wave": self._wave, "struct": np.log10(self._struct + 1e-10).astype(np.float16),
+                  "timebase": np.array([1], np.uint8)}
+        if self._rbwave is not None:
+            arrays["rbwave"] = self._rbwave
+        try:
+            np.savez_compressed(cache_dir() / f"{self.cache_key}.npz", **arrays)
+        except OSError:
+            pass
+
+    def backfill_rb_wave(self) -> bool:
+        """Tracks analyzed before v1.4.0 have no copy of rekordbox's 3-band waveform: fetch it now."""
+        if self.source != "rekordbox" or self.rb is None or self.rb_wave is not None:
+            return False
+        try:
+            from . import rbsource
+            a = rbsource.analysis(self.path)
+        except Exception:
+            return False
+        if a is None or a.wave3 is None:
+            return False
+        self._rbwave = a.wave3
+        self.rb["wave3_fps"] = a.wave3_fps
+        self._write_arrays()
+        return True
+
+    @property
+    def needs_cue_refresh(self) -> bool:
+        """Cues were placed from the old, drifting timebase and the DJ hasn't touched them."""
+        return self.analyzed and 0 < self.cache_version < 8 and not self.edited and not self.reviewed
 
     @property
     def rb_wave(self) -> np.ndarray | None:
@@ -265,6 +305,7 @@ class Track:
             return False
         if not (cache_dir() / f"{self.cache_key}.npz").exists():
             return False
+        self.cache_version = int(d.get("version", 0))
         self.duration = float(d["duration"])
         self.grid = Grid.from_dict(d["grid"]) if d.get("grid") else None
         self.key, self.key_conf, self.energy = d.get("key", ""), float(d.get("key_conf", 0)), int(d.get("energy", 0))
@@ -585,7 +626,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
             full_mask[max(0, a):max(0, e)] = True
     energy = energy_rating(y, SR, struct, full_mask, grid.bpm)
 
-    arrays = {"wave": wave, "struct": np.log10(struct + 1e-10).astype(np.float16)}
+    arrays = {"wave": wave, "struct": np.log10(struct + 1e-10).astype(np.float16), "timebase": np.array([1], np.uint8)}
     if track.source == "rekordbox" and rbwave is not None:
         arrays["rbwave"] = rbwave
     np.savez_compressed(cache_dir() / f"{track.cache_key}.npz", **arrays)
@@ -595,6 +636,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     track.energy = energy
     track.segments = segments
     track.cues = cues
+    track.cache_version = ANALYSIS_VERSION
     place_loops(track)
     label_mix_vocals(track)
     track.analyzed, track.error, track.reviewed, track.edited, track.grid_edited = True, "", False, False, False

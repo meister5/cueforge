@@ -33,6 +33,8 @@ class MainWindow(QMainWindow):
         self.resize(1360, 880)
         self.folder: str = ""
         self.loader: FolderLoader | None = None
+        self._refresh_queue: list = []
+        self._refresh_total = 0
         self.downloader: ModelDownloader | None = None
         self._pending_analysis: list[Track] | None = None
 
@@ -302,6 +304,38 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{len(tracks)} tracks loaded (all analyzed)", 5000)
         if tracks:
             self.table.selectRow(0)
+        self._refresh_queue = [t for t in tracks if t.needs_cue_refresh]
+        if self._refresh_queue:
+            self._refresh_total = len(self._refresh_queue)
+            QTimer.singleShot(50, self._refresh_step)
+
+    def _refresh_step(self):
+        """Tracks analyzed before v1.4.2 had cues placed from slightly drifting waveform data. Re-place them (only
+        tracks the DJ hasn't edited or reviewed), a few per tick so the window stays responsive."""
+        cs = self.settings.cue_settings()
+        for _ in range(4):
+            if not self._refresh_queue:
+                break
+            t = self._refresh_queue.pop(0)
+            if self.analysis.is_queued(t) or not t.needs_cue_refresh:
+                continue
+            try:
+                if self.settings.use_rekordbox:
+                    t.backfill_rb_wave()
+                t.regenerate_cues(cs)
+                t.cache_version = 8
+                t.save()
+                self.model.refresh_track(t)
+                if t is self.editor.track:
+                    self.editor.refresh()
+            except Exception:
+                pass
+        done = self._refresh_total - len(self._refresh_queue)
+        if self._refresh_queue:
+            self.statusBar().showMessage(f"Updating cues to the corrected timing… {done}/{self._refresh_total}")
+            QTimer.singleShot(1, self._refresh_step)
+        else:
+            self.statusBar().showMessage(f"Cues updated on {self._refresh_total} tracks (corrected waveform timing)", 6000)
 
     def _on_rekordbox_info(self, found: int, total: int, err: str):
         self.rb_found = found

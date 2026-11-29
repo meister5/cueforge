@@ -111,3 +111,26 @@ def test_swap_loop_is_rate_capped(qapp, monkeypatch):
 def test_release_gl_exists_and_is_safe_without_renderer(qapp):
     from cueforge.gui.waveform import _GLMixin
     assert callable(getattr(_GLMixin, "release_gl", None))
+
+
+def test_legacy_npz_fixed_once_on_load(tmp_path):
+    t = _track(tmp_path)
+    n = len(t._wave)
+    old_t = (np.arange(n) - 5) * 220 / 22050 + 1024 / 22050
+    w = np.zeros((n, 3), np.uint8)
+    k = int(np.argmin(np.abs(old_t - 100.0)))
+    w[k] = 255
+    t.save()
+    np.savez_compressed(cache_dir() / f"{t.cache_key}.npz", wave=w, struct=np.log10(t._struct + 1e-10).astype(np.float16))
+    p = cache_dir() / f"{t.cache_key}.json"
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["version"] = 7
+    p.write_text(json.dumps(d), encoding="utf-8")
+    t2 = Track(path=t.path, size=t.size, mtime=t.mtime)
+    assert t2.load_cached() and t2.needs_cue_refresh
+    assert abs(int(np.argmax(t2.wave[:, 0])) - 100 * WAVE_FPS) <= 1
+    with np.load(cache_dir() / f"{t.cache_key}.npz") as z:
+        assert "timebase" in z.files                     # rewritten: the next load won't shift it again
+    t3 = Track(path=t.path, size=t.size, mtime=t.mtime)
+    t3.load_cached()
+    assert abs(int(np.argmax(t3.wave[:, 0])) - 100 * WAVE_FPS) <= 1

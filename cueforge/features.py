@@ -77,11 +77,32 @@ def band_frames(y: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     amp = np.sqrt(wave)
     ref = np.percentile(amp, 99.5, axis=0) + 1e-9
     amp = np.clip(amp / ref, 0, 1) ** 0.8
-    # Center frames: frame i covers t = i*hop/sr + n_fft/2/sr; shift so index ~ time*WAVE_FPS
-    shift = int(round((n_fft / 2) / hop))
-    amp = np.vstack([np.zeros((shift, 3), np.float32), amp])
-    struct = np.vstack([np.zeros((shift, 4), np.float32), struct])
+    # Frame i is centred at (i*hop + n_fft/2)/sr. hop = sr // WAVE_FPS is not exactly sr / WAVE_FPS (220 vs 220.5 at
+    # 22.05 kHz), so resample onto the exact WAVE_FPS timeline: index j <-> j / WAVE_FPS seconds, no drift.
+    centres = (np.arange(len(amp)) * hop + n_fft / 2) / sr
+    n_out = int(len(y) / sr * WAVE_FPS)
+    tt = np.arange(n_out) / WAVE_FPS
+    amp = _resample_rows(amp, centres, tt)
+    struct = _resample_rows(struct, centres, tt)
     return (amp * 255).astype(np.uint8), struct
+
+
+def _resample_rows(a: np.ndarray, src_t: np.ndarray, dst_t: np.ndarray) -> np.ndarray:
+    out = np.empty((len(dst_t), a.shape[1]), np.float32)
+    for k in range(a.shape[1]):
+        out[:, k] = np.interp(dst_t, src_t, a[:, k], left=0.0, right=0.0)
+    return out
+
+
+def legacy_timebase_fix(a: np.ndarray, sr: int = 22050) -> np.ndarray:
+    """Waveform/band arrays cached before v1.4.2 put frame i at (i-5)*220/sr + 1024/sr seconds but were drawn at
+    i/WAVE_FPS (0.23 % slow: ~140 ms late after a minute). Resample them onto the exact timeline."""
+    hop, n_fft, shift = sr // WAVE_FPS, 2048, int(round(1024 / (sr // WAVE_FPS)))
+    src = (np.arange(len(a)) - shift) * hop / sr + (n_fft / 2) / sr
+    n_out = int(src[-1] * WAVE_FPS) if len(a) else 0
+    dst = np.arange(max(0, n_out)) / WAVE_FPS
+    r = _resample_rows(a.astype(np.float32), src, dst)
+    return r.astype(a.dtype) if a.dtype == np.uint8 else r
 
 
 def detect_key(y: np.ndarray, sr: int) -> tuple[int, bool, float]:

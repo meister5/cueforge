@@ -116,3 +116,33 @@ def test_settings_load_tolerates_utf8_bom():
     p.write_bytes(b"\xef\xbb\xbf" + b'{"cue_profile": "phrasing", "waveform_colors": "blue"}')
     s = AppSettings.load()
     assert s.cue_profile == "phrasing" and s.waveform_colors == "blue"
+
+
+def test_band_frames_timebase_has_no_drift():
+    """A click at 150 s must show up at index 150 * WAVE_FPS (±1), not 0.23 % late."""
+    import numpy as np
+    from cueforge.features import WAVE_FPS, band_frames
+    sr = 22050
+    y = np.zeros(sr * 160, np.float32)
+    for t in (5.0, 150.0):
+        i = int(t * sr)
+        y[i:i + 200] = np.hanning(200) * 0.9          # short low-ish thump
+    wave, struct = band_frames(y, sr)
+    for t in (5.0, 150.0):
+        lo, hi = int((t - 0.5) * WAVE_FPS), int((t + 0.5) * WAVE_FPS)
+        peak = lo + int(np.argmax(struct[lo:hi].sum(1)))
+        assert abs(peak - t * WAVE_FPS) <= 1.5, (t, peak)
+    assert abs(len(wave) - len(y) / sr * WAVE_FPS) <= 1
+
+
+def test_legacy_cache_timebase_is_corrected():
+    import numpy as np
+    from cueforge.features import WAVE_FPS, legacy_timebase_fix
+    # old arrays: frame i is at (i - 5) * 220/22050 + 1024/22050 seconds
+    n = 20000
+    old_t = (np.arange(n) - 5) * 220 / 22050 + 1024 / 22050
+    old = np.zeros((n, 3), np.float32)
+    k = int(np.argmin(np.abs(old_t - 150.0)))
+    old[k] = 1.0
+    new = legacy_timebase_fix(old)
+    assert abs(int(np.argmax(new[:, 0])) - 150 * WAVE_FPS) <= 1
