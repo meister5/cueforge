@@ -264,8 +264,9 @@ class Track:
             F = bar_features(self.struct, self.grid, self.duration)
             self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
             self.cues = generate_cues(self.segments, self.grid, self.duration, settings)
-        retarget_mix_in(self)
-        place_out(self)
+        lb = (settings or CueSettings()).lead_bars
+        retarget_mix_in(self, lb)
+        place_out(self, lb)
         place_loops(self)
         dedupe_hot_cues(self)
         label_mix_vocals(self)
@@ -449,7 +450,7 @@ def _beat_features(track: Track, beats: np.ndarray) -> np.ndarray | None:
     return out
 
 
-def retarget_mix_in(track: Track) -> None:
+def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     """Phrasing: the in point is the first real drop by ear, not by rekordbox's label.
 
     rekordbox's "mid"/"low" mood labels (Intro/Verse/Bridge/Chorus) often call the drops of a club track "Verse" or
@@ -476,8 +477,8 @@ def retarget_mix_in(track: Track) -> None:
 
     all_r = np.array([abs(r) for r in (rise(i) for i in range(8, len(bass) - 8, 4)) if r is not None] or [0.0])
     clear = max(0.5, 0.35 * float(np.percentile(all_r, 98)))
-    m = re.search(r"-(\d+)", a.name)
-    lead = 4 * int(m.group(1)) if m else 32
+    lead = 4 * max(1, int(lead_bars))
+    _ = re
     # candidate positions: rekordbox's (aligned) phrase starts, or the detected sections
     if track.source == "rekordbox" and track.rb and track.rb.get("phrases"):
         from .audio import rekordbox_time_offset
@@ -490,12 +491,25 @@ def retarget_mix_in(track: Track) -> None:
     if not cand:
         return
     first = cand[0]
-    drop_i = next((i for i in cand if i - first >= lead and (rise(i) or 0) >= clear), None)
-    if drop_i is None:
-        return
+    # the in point belongs in the first part of the track: a radio edit that drops on bar 5 is mixed in over its
+    # short intro, not at a chorus two thirds in
+    latest = beats[0] + 0.35 * (dur - beats[0])
+    early = [i for i in cand if beats[i] <= latest]
+    drops = [i for i in early if i > first and (rise(i) or 0) >= clear]
+    drop_i = next((i for i in drops if i - first >= lead), None)
+    if drop_i is None and drops:
+        drop_i = drops[0]                       # short intro: mix in over what there is
     cur_i = nb_(b.time) if b is not None else None
-    if cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear:
+    if drop_i is None:
+        if cur_i is None or beats[cur_i] <= latest:
+            return
+        later = [i for i in early if i > first]  # no clear drop early on: the first phrase after the intro
+        if not later:
+            return
+        drop_i = later[0]
+    elif cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear and beats[cur_i] <= latest:
         return                                  # the current in point is already an earlier/equal real drop
+    lead = min(lead, drop_i - first) if drop_i - first >= 8 else lead
     t_drop = round(float(beats[drop_i]), 4)
     from .structure import COLORS
     if b is None:
@@ -508,7 +522,7 @@ def retarget_mix_in(track: Track) -> None:
     track.cues = [c for c in track.cues if c is b or c.slot < 0 or c.is_loop or abs(c.time - b.time) > 0.05]
 
 
-def place_out(track: Track) -> None:
+def place_out(track: Track, lead_bars: int = 8) -> None:
     """Put the phrasing Out point (and Mix Out before it) on the phrase grid.
 
     When rekordbox has no Outro phrase after the last drop, the Out point fell back to "8 bars before the end of the
@@ -547,22 +561,25 @@ def place_out(track: Track) -> None:
         if fall(best) >= clear:
             pick = best
     mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
-    lead = 32
+    lead = 4 * max(1, int(lead_bars))           # the configured mix length (8 bars by default)
     mi = next((c for c in track.cues if c.kind == "mixin" and c.slot >= 0), None)
     inp = min((c for c in track.cues if mi is not None and c.slot >= 0 and not c.is_loop
                and c.time > mi.time + 0.05 and c.kind not in ("mixout", "out")), key=lambda c: c.time, default=None)
-    if mi is not None and inp is not None:      # Mix Out uses the same lead as Mix In (8 bars by default)
-        bl = float(np.median(np.diff(beats)))
-        lead = max(16, 4 * int(round((inp.time - mi.time) / bl / 4)))
     new_out = round(float(beats[pick]), 4)
     out.time = new_out
     if mo is not None:
         j = max(0, pick - lead)
-        in_pts = [c.time for c in track.cues if c.slot >= 0 and c.kind in ("drop", "chorus", "mixin")]
-        if not in_pts or beats[j] > max(in_pts[:1] or [0.0]):
-            mo.time = round(float(beats[j]), 4)
-            label = mo.name.split(" -")[0].split(" · ")[0]
-            mo.name = f"{label} -{(pick - j) // 4}"
+        floor_i = nb_(inp.time) + 32 if inp is not None else 0      # mix out starts >= 8 bars after the in point
+        if j < floor_i:
+            # too close: push Out later on the phrase grid if the track has room, else keep the full lead anyway
+            later = [c for c in range(pick, len(beats) - 32 + 1, 32) if c - lead >= floor_i]
+            if later:
+                pick = later[0]
+                out.time = round(float(beats[pick]), 4)
+                j = pick - lead
+        mo.time = round(float(beats[max(0, j)]), 4)
+        label = mo.name.split(" -")[0].split(" · ")[0]
+        mo.name = f"{label} -{(pick - max(0, j)) // 4}"
 
 
 def place_loops(track: Track) -> None:
@@ -870,8 +887,9 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     track.segments = segments
     track.cues = cues
     track.cache_version = ANALYSIS_VERSION
-    retarget_mix_in(track)
-    place_out(track)
+    lb = (settings or CueSettings()).lead_bars
+    retarget_mix_in(track, lb)
+    place_out(track, lb)
     place_loops(track)
     dedupe_hot_cues(track)
     label_mix_vocals(track)

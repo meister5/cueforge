@@ -154,3 +154,31 @@ def test_mix_out_keeps_the_full_8_bars_after_out_moves(tmp_path):
     out = next(c for c in t.cues if c.kind == "out")
     mo = next(c for c in t.cues if c.kind == "mixout")
     assert out.time - mo.time == 16.0 and mo.name.startswith("Mix Out -8")
+
+
+def test_short_radio_edit_mixes_in_over_the_short_intro(tmp_path):
+    """2-minute edit: bass at bar 5 (only a 4-bar intro), breakdown, then a chorus at bar 45. The in point must be
+    bar 5 with Mix In over the 4-bar intro, not the bar-45 chorus near the end."""
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(4, 36), (44, 60)], offset_beats=0)
+    t.duration = 60 * 2.0
+    t.rb["phrases"] = [(1, "Intro"), (17, "Verse 1"), (145, "Verse 2"), (177, "Chorus")]
+    t.rb["mood"] = "mid"
+    t.cues = [Cue(72.0, "Mix In -8", "#0f0", "mixin", 0), Cue(88.0, "Chorus", "#f00", "chorus", 1)]
+    retarget_mix_in(t)
+    a = next(c for c in t.cues if c.kind == "mixin")
+    b = next(c for c in t.cues if c.slot == 1)
+    assert b.time == 8.0 and a.time == 0.0 and a.name.startswith("Mix In -4")
+
+
+def test_mix_out_never_before_or_on_the_in_point(tmp_path):
+    from cueforge.library import place_out
+    t, Cue = _phr_track(tmp_path, [(4, 60)], dur_bars=61)
+    t.cues = [Cue(0.0, "Mix In -4", "#0f0", "mixin", 0), Cue(8.0, "Drop", "#f00", "drop", 1),
+              Cue(8.0, "Verse 1", "#0ff", "verse"),
+              Cue(90.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(105.0, "Out", "#f80", "out", 3)]
+    place_out(t)
+    mo = next(c for c in t.cues if c.kind == "mixout")
+    out = next(c for c in t.cues if c.kind == "out")
+    assert mo.time >= 8.0 + 16.0 and out.time - mo.time == 16.0
