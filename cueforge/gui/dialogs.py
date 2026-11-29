@@ -10,7 +10,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QRadioButton, QSpinBox, QTextBrowser, QVBoxLayout, QWidget)
+                               QFrame, QMessageBox, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from .. import __version__
 from ..settings import AppSettings
@@ -296,7 +297,16 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         self.setMinimumWidth(520)
         self.s = settings
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidget(inner)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.addWidget(scroll, 1)
 
         g1 = QGroupBox("Automatic cues")
         gl = QGridLayout(g1)
@@ -363,6 +373,20 @@ class SettingsDialog(QDialog):
                                "are analyzed by CueForge.")
         self.use_rb.setChecked(settings.use_rekordbox)
         f.addRow(self.use_rb)
+        self.wcolors = QComboBox()
+        for label, key in (("3Band", "3band"), ("Blue", "blue"), ("RGB", "rgb")):
+            self.wcolors.addItem(label, key)
+        self.wcolors.setCurrentIndex(max(0, self.wcolors.findData(settings.waveform_colors)))
+        self.gpu = QCheckBox("Use GPU (turn off if the waveform looks broken)")
+        self.gpu.setChecked(settings.gpu_waveform)
+        self.gpu.setToolTip("Draws the waveforms with your graphics card for smooth 60 fps scrolling.\n"
+                            "Takes effect after restarting CueForge.")
+        wr = QHBoxLayout()
+        wr.addWidget(self.wcolors)
+        wr.addSpacing(12)
+        wr.addWidget(self.gpu)
+        wr.addStretch(1)
+        f.addRow("Waveform colours", wr)
         self.bmin = QDoubleSpinBox()
         self.bmax = QDoubleSpinBox()
         for w, v in ((self.bmin, settings.bpm_min), (self.bmax, settings.bpm_max)):
@@ -393,7 +417,13 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self._ok)
         bb.rejected.connect(self.reject)
         bb.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self._defaults)
-        lay.addWidget(bb)
+        outer.addWidget(bb)
+        # fit short laptop screens: scroll instead of running off the bottom
+        inner.adjustSize()
+        want = inner.sizeHint().height() + bb.sizeHint().height() + 40
+        scr = self.screen().availableGeometry() if self.screen() else None
+        h = min(want, scr.height() - 60) if scr else want
+        self.resize(max(self.minimumWidth(), inner.sizeHint().width() + 40), h)
 
     def _defaults(self):
         for k, (le, cb) in self.rows.items():
@@ -405,6 +435,8 @@ class SettingsDialog(QDialog):
         self.bmin.setValue(85)
         self.bmax.setValue(175)
         self.use_rb.setChecked(True)
+        self.wcolors.setCurrentIndex(0)
+        self.gpu.setChecked(True)
         self.lead.setValue(8)
         self.loopbars.setValue(4)
 
@@ -424,6 +456,8 @@ class SettingsDialog(QDialog):
         s.jobs = self.jobs.value()
         s.recursive = self.recursive.isChecked()
         s.use_rekordbox = self.use_rb.isChecked()
+        s.waveform_colors = self.wcolors.currentData()
+        s.gpu_waveform = self.gpu.isChecked()
         self.accept()
 
 

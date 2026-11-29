@@ -30,6 +30,8 @@ class AppSettings:
     cue_profile: str = "standard"    # "standard" | "phrasing"
     lead_bars: int = 8
     loop_bars: int = 4
+    gpu_waveform: bool = True        # draw waveforms with OpenGL (falls back to CPU automatically if unavailable)
+    waveform_colors: str = "3band"   # "3band" | "blue" | "rgb"
     snap_to_beat: bool = True
     use_rekordbox: bool = True       # take grid/BPM/key/phrases from the local rekordbox library when available
     export_path: str = ""
@@ -78,6 +80,9 @@ class AppSettings:
                     setattr(s, k, v)
         except Exception:
             pass
+        if s.waveform_colors not in ("3band", "blue", "rgb"):
+            s.waveform_colors = "3band"
+        s.gpu_waveform = bool(s.gpu_waveform)
         return s
 
     def save(self) -> None:

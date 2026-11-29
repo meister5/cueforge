@@ -95,3 +95,16 @@ def test_slot_priority():
     assert sorted(c.slot for c in slots) == list(range(8))
     # all drops + intro kept
     assert all(c.slot >= 0 for c in cues if c.kind in ("drop", "intro"))
+
+
+def test_settings_waveform_defaults(tmp_path, monkeypatch):
+    from cueforge import settings as st
+    monkeypatch.setattr(st, "data_dir", lambda: tmp_path, raising=False)
+    s = st.AppSettings()
+    assert s.gpu_waveform is True and s.waveform_colors == "3band"
+    s.waveform_colors = "rgb"
+    s.save()
+    assert st.AppSettings.load().waveform_colors == "rgb"
+    s.waveform_colors = "nonsense"
+    s.save()
+    assert st.AppSettings.load().waveform_colors == "3band"

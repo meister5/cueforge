@@ -584,8 +584,13 @@ class MainWindow(QMainWindow):
     def settings_dialog(self):
         before = self.settings.use_rekordbox
         style_before = (self.settings.lead_bars, self.settings.loop_bars, self.settings.cue_types)
+        gpu_before = self.settings.gpu_waveform
         if SettingsDialog(self.settings, self).exec():
             self.settings.save()
+            self.editor.detail.set_color_mode(self.settings.waveform_colors)
+            self.editor.overview.set_color_mode(self.settings.waveform_colors)
+            if gpu_before != self.settings.gpu_waveform:
+                QMessageBox.information(self, APP_NAME, "The GPU waveform setting applies after restarting CueForge.")
             self.statusBar().showMessage("Settings saved", 3000)
             if (self.settings.cue_profile == "phrasing"
                     and style_before != (self.settings.lead_bars, self.settings.loop_bars, self.settings.cue_types)):
