@@ -26,6 +26,8 @@ CueForge listens to a folder of tracks and works out:
 
 Any cue can be turned into a loop (right-click → Loop), and loops are exported to rekordbox as real hot loops.
 
+**Waveforms** are drawn on the GPU and run at your screen's refresh rate (144 fps on a 144 Hz laptop screen). For tracks rekordbox has analysed, CueForge shows rekordbox's own 3Band waveform, the same picture rekordbox shows. Settings → *Waveform colours* switches between 3Band, Blue and RGB. If your graphics drivers misbehave, untick *Use GPU*: the same picture is then drawn on the CPU.
+
 Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
 
 ![CueForge screenshot](docs/screenshot.png)

@@ -73,7 +73,7 @@ class AppSettings:
     def load(cls) -> "AppSettings":
         s = cls()
         try:
-            d = json.loads(cls.path().read_text(encoding="utf-8"))
+            d = json.loads(cls.path().read_text(encoding="utf-8-sig"))   # tolerate a BOM (Notepad / PowerShell edits)
             names = {f.name for f in fields(cls)}
             for k, v in d.items():
                 if k in names:

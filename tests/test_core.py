@@ -108,3 +108,11 @@ def test_settings_waveform_defaults(tmp_path, monkeypatch):
     s.waveform_colors = "nonsense"
     s.save()
     assert st.AppSettings.load().waveform_colors == "3band"
+
+
+def test_settings_load_tolerates_utf8_bom():
+    from cueforge.settings import AppSettings
+    p = AppSettings.path()
+    p.write_bytes(b"\xef\xbb\xbf" + b'{"cue_profile": "phrasing", "waveform_colors": "blue"}')
+    s = AppSettings.load()
+    assert s.cue_profile == "phrasing" and s.waveform_colors == "blue"
