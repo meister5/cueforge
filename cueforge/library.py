@@ -539,6 +539,11 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     if b is None:
         b = Cue(time=t_drop, name="Drop", color=COLORS["red"], kind="drop", slot=1)
         track.cues.append(b)
+    elif abs(b.time - t_drop) > 0.05 and b.kind in ("drop", "chorus") and not any(
+            abs(c.time - b.time) < 0.05 for c in track.cues if c is not b and not c.is_loop):
+        # the pad sat on a real drop (often the track's big one after the breakdown): keep it as a memory cue so a
+        # free pad can pick it up, instead of losing it
+        track.cues.append(Cue(time=b.time, name="Drop", color=COLORS["red"], kind="drop", slot=-1))
     b.time, b.name, b.kind, b.color = t_drop, b_name, "drop", COLORS["red"]
     a.time = round(float(beats[max(0, drop_i - lead)]), 4)
     a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{(drop_i - max(0, drop_i - lead)) // 4}"
@@ -787,7 +792,7 @@ def place_loops(track: Track) -> None:
             start = mi.time if mi else (hot[0].time if hot else 0.0)
             inp = next((h for h in hot if h.time > start + 0.05 and h.kind != "mixin"), None)
             end = inp.time if inp else start + 2 * n * bl
-            lo_t = min(float(beats[0]), start)
+            lo_t = start              # inside the mix-in section only: never a loop on an intro/fade before it
             # loops are whole phrases (4, 8 or 16 bars, as the music repeats), on the phrase grid, before the in point
             r = best_any_length(lo_t, end, start, end)
             if r is None:
@@ -824,6 +829,10 @@ def dedupe_hot_cues(track: Track) -> None:
             c.slot = -1                         # stays as a memory cue: still marks the section
         else:
             kept.append(c)
+    if is_mix:
+        # phrasing layout: G and H are drop pads; an empty one takes the next drop that has no pad
+        used = {c.slot for c in track.cues if c.slot >= 0}
+        freed += [s_ for s_ in (6, 7) if s_ not in used and s_ not in freed]
     if not freed:
         _renumber_drops(track)
         return
@@ -853,7 +862,7 @@ def _renumber_drops(track: Track) -> None:
     if not any(c.kind == "mixin" and c.slot >= 0 for c in track.cues):
         return
     for kind, label in (("drop", "Drop"), ("chorus", "Chorus")):
-        pads = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop and c.kind == kind],
+        pads = sorted([c for c in track.cues if c.slot >= 0 and not c.is_loop and c.kind == kind and c.name != "In"],
                       key=lambda c: c.time)
         for k, c in enumerate(pads):
             c.name = label if k == 0 else f"{label} {k + 1}"

@@ -256,3 +256,9 @@ def test_one_bar_intro_mixes_in_on_the_kick_and_goes_in_8_bars_later(tmp_path):
         a = next(c for c in t.cues if c.kind == "mixin")
         b = next(c for c in t.cues if c.slot == 1)
         assert (a.time, b.time) == (4.0, 20.0) and a.name.startswith("Mix In -8") and b.name == "In"
+    # the real drop that pad B sat on (bar 41, 80 s) is kept, and gets a free pad as "Drop" (the In pad isn't one)
+    assert any(c.kind == "drop" and c.time == 80.0 for c in t.cues)
+    from cueforge.library import dedupe_hot_cues
+    dedupe_hot_cues(t)
+    assert next(c for c in t.cues if c.slot == 1).name == "In"
+    assert any(c.slot >= 0 and c.time == 80.0 and c.name == "Drop" for c in t.cues)

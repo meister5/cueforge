@@ -347,3 +347,15 @@ def test_vocal_heavy_club_track_still_gets_its_loop(tmp_path):
     t = _pop_track(tmp_path, [(0, 240)], mood="high")          # Sippin' Yak: sung over the whole groove
     place_loops(t)
     assert any(c.is_loop and c.time < 96 for c in t.cues)
+
+
+def test_in_loop_stays_inside_the_mix_in_section(tmp_path):
+    from cueforge.library import place_loops
+    from cueforge.structure import Cue
+    t = _pop_track(tmp_path, [(0, 240)], mood="high")
+    t.rb["vocals"] = "0" * 80 + t.rb["vocals"][80:]              # only the first 8 s (bars 1-4) are instrumental
+    mi = next(c for c in t.cues if c.kind == "mixin")
+    t.cues = [c for c in t.cues if c.kind != "mixin"] + [Cue(32.0, mi.name, mi.color, "mixin", 0)]
+    place_loops(t)
+    lp = min((c for c in t.cues if c.is_loop), key=lambda c: c.time)
+    assert lp.time >= 32.0
