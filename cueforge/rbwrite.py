@@ -110,6 +110,21 @@ def content_cue_json(rows: list[dict]) -> str:
     return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
 
 
+_OURS = {"intro", "drop", "break", "build", "outro", "verse", "chorus", "bridge", "mix in", "mix out", "out",
+         "loop", "out loop", "in", "breakdown", "up", "down"}
+
+
+def looks_like_cueforge(name: str, labels: set[str] | None = None) -> bool:
+    """A cue CueForge wrote earlier (e.g. through an XML import, before it kept a ledger): its names follow
+    CueForge's scheme - "Mix In -16 · Vox", "Drop 2", "Out Loop". The DJ's own cues are usually unnamed or
+    named in their own words, and those stay protected."""
+    import re
+    base = (name or "").split(" · ")[0].strip()
+    base = re.sub(r"\s+-\d+$", "", base)          # "Mix In -16"
+    base = re.sub(r"\s+\d+$", "", base).lower()    # "Drop 2", "Verse 1"
+    return bool(base) and (base in _OURS or base in {x.lower() for x in (labels or set())})
+
+
 def _ledger_path() -> Path:
     return data_dir() / "rekordbox_db_ledger.json"
 
@@ -161,6 +176,7 @@ def write_cues(tracks: list[Track], opts: ExportOptions, protect_existing: bool 
     from pyrekordbox.masterdb import models
 
     rep = WriteReport()
+    labels: set[str] = set()                       # extra CueForge label names (custom cue type labels)
     try:
         if backup:
             rep.backup = backup_master_db(Path(db.db_directory))
@@ -174,7 +190,8 @@ def write_cues(tracks: list[Track], opts: ExportOptions, protect_existing: bool 
             rows = list(db.get_cue(ContentID=content.ID).all())
             found.append((t, content, rows))
             if protect_existing:
-                existing[_norm(t.path)] = {"marks": [row_to_mark(r) for r in rows]}
+                existing[_norm(t.path)] = {"marks": [row_to_mark(r) for r in rows
+                                                     if not looks_like_cueforge(r.Comment or "", labels)]}
         ledger = _load_ledger()
         written: dict[str, list[dict]] = {}
         o = ExportOptions(**{**opts.__dict__, "existing": existing if protect_existing else None})
@@ -186,7 +203,8 @@ def write_cues(tracks: list[Track], opts: ExportOptions, protect_existing: bool 
             if protect_existing:
                 prev = ledger.get(_norm(t.path), [])
                 from .rekordbox_xml import _same_mark
-                keep_marks = [row_to_mark(r) for r in rows if not any(_same_mark(row_to_mark(r), p) for p in prev)]
+                keep_marks = [row_to_mark(r) for r in rows if not any(_same_mark(row_to_mark(r), p) for p in prev)
+                              and not looks_like_cueforge(r.Comment or "", labels)]
             kept_rows = [r for r in rows if any(_same_mark_row(r, m) for m in keep_marks)]
             for r in rows:
                 if r not in kept_rows:

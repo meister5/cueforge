@@ -180,3 +180,19 @@ def test_review_dialog_skips_and_nudges(tmp_path, qtbot=None):
     assert next(c for c in a.cues if c.slot == 1).time == 42.0
     assert dlg.accepted_tracks() == [a]
     app.processEvents()
+
+
+def test_cues_from_an_earlier_xml_import_are_replaced_not_protected(tmp_path):
+    """Before direct writing, CueForge's cues reached rekordbox through XML imports: no ledger knows them, but their
+    names do. They're replaced; the DJ's unnamed pad stays."""
+    t = _track(tmp_path)
+    db = FakeDB(tmp_path, {str(t.path): _content("77", "uuid-77")})
+    db.cues += [models.DjmdCue(ID="1", ContentID="77", InMsec=6000, OutMsec=-1, Kind=1, Comment="Mix In -16 · Vox"),
+                models.DjmdCue(ID="2", ContentID="77", InMsec=90000, OutMsec=-1, Kind=3, Comment="Mix Out -16 · Inst"),
+                models.DjmdCue(ID="3", ContentID="77", InMsec=120000, OutMsec=-1, Kind=8, Comment="")]
+    rbwrite.write_cues([t], ExportOptions(decoder_compensation=False), protect_existing=True, db=db, check_running=False)
+    hot = {c.Kind: (c.InMsec, c.Comment) for c in db.cues if c.Kind > 0}
+    assert hot[1] == (8000, "Mix In -16") and 3 not in hot          # old CueForge pads gone, new ones in place
+    assert hot[8] == (120000, "")                                    # the DJ's own unnamed pad G is untouched
+    assert rbwrite.looks_like_cueforge("Drop 2") and rbwrite.looks_like_cueforge("Out Loop")
+    assert not rbwrite.looks_like_cueforge("") and not rbwrite.looks_like_cueforge("vox chop")
