@@ -372,3 +372,23 @@ def test_in_point_is_the_real_drop_not_a_small_bump_before_it(tmp_path):
     t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(18.0, "Drop", "#f00", "drop", 1)]
     retarget_mix_in(t, 8)
     assert next(c for c in t.cues if c.slot == 1).time == 24.0
+
+
+def test_drop_right_after_a_gap_bar_is_not_pushed_a_bar_late(tmp_path):
+    """Lose My Breath: rekordbox's Chorus IS on the drop (bar 17), right after a silent bar 16. The 2-bar window
+    rule used to push it to bar 18."""
+    t = _track(tmp_path, [(0, 15), (16, 70)], offset_beats=0)
+    t.rb["phrases"] = [(1, "Intro"), (33, "Up"), (65, "Chorus"), (129, "Down"), (161, "Chorus")]
+    starts = [b for b, _ in align_phrases(t)]
+    assert 65 in starts and 69 not in starts
+
+
+def test_missing_out_is_created(tmp_path):
+    """Circus: the base layout had no room for Mix Out/Out; once the in point moves early, they must exist."""
+    from cueforge.library import place_out
+    t, Cue = _phr_track(tmp_path, [(8, 70)], dur_bars=90)
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(16.0, "Drop", "#f00", "drop", 1)]
+    place_out(t, 8)
+    out = next(c for c in t.cues if c.kind == "out")
+    mo = next(c for c in t.cues if c.kind == "mixout")
+    assert out.slot == 3 and mo.slot == 2 and out.time - mo.time == 16.0 and out.time > 32.0

@@ -428,8 +428,13 @@ def align_phrases(track: Track) -> list[tuple[int, str]]:
                     best_b, best_r = cand, r
             prev_b = fixed[-1][0] if fixed else 0
             nxt_b = out[idx + 1][0] if idx + 1 < len(out) else nb + 1
+            here1 = rise1(b)
+            kept_by_bar = (here1 is not None and here1 >= CLEAR
+                           and here1 >= max((rise1(c) or -1e9) for c in (b - 4, b + 4)))
+            # (a 1-bar gap right before a drop makes the 2-bar window after it look bigger: if bar by bar this IS the
+            # jump, it stays)
             if (best_b != b and best_r >= CLEAR and (here is None or best_r - here >= 0.5 * CLEAR)
-                    and prev_b < best_b < nxt_b):
+                    and prev_b < best_b < nxt_b and not kept_by_bar):
                 b = best_b
             elif here is not None:
                 # a build bar right before the drop makes 2-bar windows on either side of it look alike: bar by
@@ -596,15 +601,28 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
     Otherwise (no late drop: the track just rolls out): Out on the phrase grid where the bass leaves for the outro,
     else the last 8-bar block that still leaves 16 bars to mix out over."""
     g = track.grid
-    out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
-    if g is None or out is None:
+    if g is None:
         return
-    secs = sorted({c.time for c in track.cues if c.kind not in ("mixin", "mixout", "out", "loop", "custom")
-                   and not c.is_loop})
     dur = track.duration
     beats = g.beat_times(dur)
     if len(beats) < 64:
         return
+    out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
+    if out is None:
+        if not any(c.kind == "mixin" and c.slot >= 0 for c in track.cues):
+            return
+        # the base layout found no room for an Out (odd phrase layout) - make one; it's placed properly below
+        from .structure import COLORS
+        used = {c.slot for c in track.cues if c.slot >= 0}
+        if 3 in used or 2 in used:
+            return
+        i = len(beats) - 1 - 4 * max(1, int(lead_bars))
+        out = Cue(time=round(float(beats[i]), 4), name="Out", color=COLORS["orange"], kind="out", slot=3)
+        track.cues.append(out)
+        track.cues.append(Cue(time=round(float(beats[max(0, i - 4 * int(lead_bars))]), 4), name="Mix Out",
+                              color=COLORS["yellow"] if "yellow" in COLORS else "#B4BE04", kind="mixout", slot=2))
+    secs = sorted({c.time for c in track.cues if c.kind not in ("mixin", "mixout", "out", "loop", "custom")
+                   and not c.is_loop})
     nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
     lead = 4 * max(1, int(lead_bars))           # the configured mix length (8 bars by default)
     mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
@@ -704,6 +722,15 @@ def enforce_mix_lengths(track: Track, lead_bars: int = 8) -> None:
                 b.name, b.kind, b.color = "In", "drop", COLORS["red"]
             a.time, b.time = round(float(beats[ia]), 4), round(float(beats[ib]), 4)
         a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{lead // 4}"
+        # honest label: "Drop" only where the bass actually slams in; a full-on track's in point is a phrase swap
+        F = _beat_features(track, beats)
+        if b.name == "Drop" and F is not None and len(F) > 16:
+            bass = F[:, [0, 1, 4, 5]].mean(1)
+            rs = [abs(float(bass[i:i + 8].mean() - bass[i - 8:i].mean())) for i in range(8, len(bass) - 8, 4)]
+            clear = max(0.5, 0.35 * float(np.percentile(rs, 98))) if rs else 0.5
+            r = float(bass[ib:ib + 8].mean() - bass[max(0, ib - 8):ib].mean()) if 8 <= ib <= len(bass) - 8 else 0.0
+            if r < 0.6 * clear:
+                b.name = "In"
     lead = 4 * max(1, int(lead_bars))
     mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
     out = next((c for c in track.cues if c.kind == "out" and c.slot >= 0), None)
