@@ -100,3 +100,12 @@ def test_color_mode_changes_picture(qapp, analyzed_track):
     w.set_color_mode("rgb")
     b = w.grab().toImage()
     assert a != b
+
+
+def test_bar_label_never_shows_beat_5():
+    from cueforge.gui.editor import bar_label
+    g = Grid(bpm=132.0, anchor=0.0)
+    bar = 240 / 132
+    assert bar_label(g, 200.0, 67 * bar - 0.004) == "68.1"     # a hair before bar 68 is bar 68, not "67.5"
+    assert bar_label(g, 200.0, 0.0) == "1.1"
+    assert bar_label(g, 200.0, bar + 60 / 132 * 2) == "2.3"

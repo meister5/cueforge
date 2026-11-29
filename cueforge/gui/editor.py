@@ -21,6 +21,18 @@ from .player import Player
 from .waveform import _fmt, make_detail, make_overview
 
 
+def bar_label(grid, duration: float, time: float) -> str:
+    """'bar.beat' of the beat nearest to `time` (bar 1 = the grid's first downbeat); beats are 1-4."""
+    bt = grid.beat_times(duration)
+    downs = grid.downbeat_times(duration)
+    if not len(bt) or not len(downs):
+        return ""
+    i = int(np.argmin(np.abs(bt - time)))
+    d0 = int(np.argmin(np.abs(bt - downs[0])))
+    k = i - d0
+    return f"{k // 4 + 1}.{k % 4 + 1}"
+
+
 def _contrast(c: str) -> str:
     q = QColor(c)
     return "#000000" if (0.299 * q.red() + 0.587 * q.green() + 0.114 * q.blue()) > 140 else "#ffffff"
@@ -375,11 +387,7 @@ class TrackEditor(QWidget):
             pad.setData(Qt.UserRole, id(c))
             name = QTableWidgetItem(c.name + (f"  (loop {c.length / (60.0 / t.bpm) / 4:.0f} bars)" if c.is_loop and t.bpm else ""))
             tm = QTableWidgetItem(_fmt(c.time))
-            if len(bars):
-                b = (c.time - bars[0]) / ((bars[1] - bars[0]) if len(bars) > 1 else 1)
-                bar_s = f"{int(np.floor(b + 1e-6)) + 1}.{int(round((b - np.floor(b + 1e-6)) * 4)) + 1}"
-            else:
-                bar_s = ""
+            bar_s = bar_label(t.grid, t.duration, c.time) if len(bars) else ""
             br = QTableWidgetItem(bar_s)
             for it in (tm, br):
                 it.setTextAlignment(Qt.AlignCenter)

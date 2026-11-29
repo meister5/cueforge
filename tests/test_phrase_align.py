@@ -114,3 +114,43 @@ def test_out_point_without_bass_change_uses_last_8_bar_block_with_room(tmp_path)
     out = next(c for c in t.cues if c.kind == "out")
     # grid from 112 s in 16 s steps: 128, 144, 160, 176; must leave >= 16 bars (32 s) before 200 s -> 160
     assert out.time == 160.0
+
+
+def test_in_point_follows_the_audio_not_rekordbox_labels(tmp_path):
+    """rekordbox labelled the track like pop (Verse/Bridge/Chorus) and only called a late section 'Chorus'.
+    The first real drop (bass slams in) is at bar 17 with 8+ bars of runway: that's the in point."""
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(16, 32), (48, 64), (80, 96)], offset_beats=0)
+    t.rb["phrases"] = [(1, "Intro"), (33, "Verse 1"), (65, "Verse 2"), (97, "Bridge"), (129, "Verse 3"),
+                       (193, "Bridge"), (225, "Verse 4"), (321, "Chorus")]
+    t.rb["mood"] = "mid"
+    t.cues = [Cue(150.0, "Mix In -8", "#0f0", "mixin", 0), Cue(160.0, "Chorus", "#f00", "chorus", 1)]
+    retarget_mix_in(t)
+    a = next(c for c in t.cues if c.kind == "mixin")
+    b = next(c for c in t.cues if c.slot == 1)
+    assert b.time == 32.0 and a.time == 16.0           # bar 17 (beat 65) and 8 bars before it
+    assert b.name == "Drop" and a.name.startswith("Mix In -8")
+
+
+def test_in_point_kept_when_it_already_is_the_first_drop(tmp_path):
+    from cueforge.library import retarget_mix_in
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(16, 32)], offset_beats=0)
+    t.rb["phrases"] = [(1, "Intro"), (65, "Chorus"), (129, "Down")]
+    t.cues = [Cue(16.0, "Mix In -8", "#0f0", "mixin", 0), Cue(32.0, "Drop", "#f00", "drop", 1)]
+    retarget_mix_in(t)
+    assert next(c for c in t.cues if c.slot == 1).time == 32.0
+
+
+def test_mix_out_keeps_the_full_8_bars_after_out_moves(tmp_path):
+    from cueforge.library import place_out
+    t, Cue = _phr_track(tmp_path, [(24, 40), (56, 88)])
+    # Mix Out was squeezed to 2 bars before an off-grid Out; the mix-in lead is 8 bars
+    t.cues = [Cue(32.0, "Mix In -8", "#0f0", "mixin", 0), Cue(48.0, "Drop", "#f00", "drop", 1),
+              Cue(112.0, "Drop 2", "#f00", "drop"), Cue(174.0, "Mix Out -2", "#ff0", "mixout", 2),
+              Cue(178.0, "Out", "#f80", "out", 3)]
+    place_out(t)
+    out = next(c for c in t.cues if c.kind == "out")
+    mo = next(c for c in t.cues if c.kind == "mixout")
+    assert out.time - mo.time == 16.0 and mo.name.startswith("Mix Out -8")

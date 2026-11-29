@@ -264,6 +264,7 @@ class Track:
             F = bar_features(self.struct, self.grid, self.duration)
             self.segments = find_segments(F, (settings or CueSettings()).min_section_bars)
             self.cues = generate_cues(self.segments, self.grid, self.duration, settings)
+        retarget_mix_in(self)
         place_out(self)
         place_loops(self)
         label_mix_vocals(self)
@@ -447,6 +448,65 @@ def _beat_features(track: Track, beats: np.ndarray) -> np.ndarray | None:
     return out
 
 
+def retarget_mix_in(track: Track) -> None:
+    """Phrasing: the in point is the first real drop by ear, not by rekordbox's label.
+
+    rekordbox's "mid"/"low" mood labels (Intro/Verse/Bridge/Chorus) often call the drops of a club track "Verse" or
+    "Bridge" and only name a late section "Chorus", which put Mix In two thirds into the track. Candidates are the
+    phrase starts; the in point is the first one where the low end clearly jumps up and that has a full mix-in
+    runway after the track's first phrase."""
+    import re
+    g = track.grid
+    a = next((c for c in track.cues if c.kind == "mixin" and c.slot >= 0), None)
+    if g is None or a is None:
+        return
+    b = min((c for c in track.cues if c.slot >= 0 and not c.is_loop and c.time > a.time + 0.05
+             and c.kind not in ("mixout", "out")), key=lambda c: c.time, default=None)
+    dur = track.duration
+    beats = g.beat_times(dur)
+    F = _beat_features(track, beats)
+    if F is None or len(F) < 32:
+        return
+    bass = F[:, [0, 1, 4, 5]].mean(1)
+    nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
+
+    def rise(i: int) -> float | None:
+        return float(bass[i:i + 8].mean() - bass[i - 8:i].mean()) if 8 <= i <= len(bass) - 8 else None
+
+    all_r = np.array([abs(r) for r in (rise(i) for i in range(8, len(bass) - 8, 4)) if r is not None] or [0.0])
+    clear = max(0.5, 0.35 * float(np.percentile(all_r, 98)))
+    m = re.search(r"-(\d+)", a.name)
+    lead = 4 * int(m.group(1)) if m else 32
+    # candidate positions: rekordbox's (aligned) phrase starts, or the detected sections
+    if track.source == "rekordbox" and track.rb and track.rb.get("phrases"):
+        from .audio import rekordbox_time_offset
+        off = rekordbox_time_offset(track.path)
+        rbt = track.rb["beat_times"]
+        cand_t = [rbt[pb - 1] - off for pb, _ in align_phrases(track) if 0 < pb <= len(rbt)]
+    else:
+        cand_t = [c.time for c in track.cues if c.kind not in ("mixin", "mixout", "out", "loop", "custom")]
+    cand = sorted({nb_(t) for t in cand_t})
+    if not cand:
+        return
+    first = cand[0]
+    drop_i = next((i for i in cand if i - first >= lead and (rise(i) or 0) >= clear), None)
+    if drop_i is None:
+        return
+    cur_i = nb_(b.time) if b is not None else None
+    if cur_i is not None and cur_i <= drop_i and (rise(cur_i) or 0) >= clear:
+        return                                  # the current in point is already an earlier/equal real drop
+    t_drop = round(float(beats[drop_i]), 4)
+    from .structure import COLORS
+    if b is None:
+        b = Cue(time=t_drop, name="Drop", color=COLORS["red"], kind="drop", slot=1)
+        track.cues.append(b)
+    b.time, b.name, b.kind, b.color = t_drop, "Drop", "drop", COLORS["red"]
+    a.time = round(float(beats[max(0, drop_i - lead)]), 4)
+    a.name = f"{a.name.split(' -')[0].split(' · ')[0]} -{(drop_i - max(0, drop_i - lead)) // 4}"
+    # a later hot cue that now duplicates the in point is dropped
+    track.cues = [c for c in track.cues if c is b or c.slot < 0 or c.is_loop or abs(c.time - b.time) > 0.05]
+
+
 def place_out(track: Track) -> None:
     """Put the phrasing Out point (and Mix Out before it) on the phrase grid.
 
@@ -460,23 +520,21 @@ def place_out(track: Track) -> None:
         return
     secs = sorted({c.time for c in track.cues if c.kind not in ("mixin", "mixout", "out", "loop", "custom")
                    and not c.is_loop})
-    if any(abs(out.time - x) < 0.05 for x in secs):
-        return                                  # already on a phrase start (rekordbox outro / section end)
     dur = track.duration
     beats = g.beat_times(dur)
     if len(beats) < 64:
         return
-    base = max([x for x in secs if x < out.time], default=None)
-    if base is None:
-        return
     nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
-    bi = nb_(base)
-    cands = list(range(bi + 32, len(beats) - 32 + 1, 32))          # leave >= 8 bars after Out
-    roomy = [c for c in cands if c <= len(beats) - 64]                # >= 16 bars: the no-evidence choice
-    if not cands:
+    on_phrase = any(abs(out.time - x) < 0.05 for x in secs)   # rekordbox outro / section end: keep Out
+    base = max([x for x in secs if x < out.time], default=None)
+    if not on_phrase and base is None:
         return
-    F = _beat_features(track, beats)
-    pick = (roomy or cands)[-1]
+    cands = [] if on_phrase else list(range(nb_(base) + 32, len(beats) - 32 + 1, 32))   # leave >= 8 bars after
+    roomy = [c for c in cands if c <= len(beats) - 64]                # >= 16 bars: the no-evidence choice
+    if not on_phrase and not cands:
+        return
+    F = _beat_features(track, beats) if not on_phrase else None
+    pick = nb_(out.time) if on_phrase else (roomy or cands)[-1]
     if F is not None and len(F) > 16:
         bass = F[:, [0, 1, 4, 5]].mean(1)
 
@@ -489,9 +547,12 @@ def place_out(track: Track) -> None:
             pick = best
     mo = next((c for c in track.cues if c.kind == "mixout" and c.slot >= 0), None)
     lead = 32
-    if mo is not None:
+    mi = next((c for c in track.cues if c.kind == "mixin" and c.slot >= 0), None)
+    inp = min((c for c in track.cues if mi is not None and c.slot >= 0 and not c.is_loop
+               and c.time > mi.time + 0.05 and c.kind not in ("mixout", "out")), key=lambda c: c.time, default=None)
+    if mi is not None and inp is not None:      # Mix Out uses the same lead as Mix In (8 bars by default)
         bl = float(np.median(np.diff(beats)))
-        lead = max(4, 4 * int(round((out.time - mo.time) / bl / 4)))
+        lead = max(16, 4 * int(round((inp.time - mi.time) / bl / 4)))
     new_out = round(float(beats[pick]), 4)
     out.time = new_out
     if mo is not None:
@@ -741,6 +802,7 @@ def analyze(track: Track, settings: CueSettings | None = None, bpm_range: tuple[
     track.segments = segments
     track.cues = cues
     track.cache_version = ANALYSIS_VERSION
+    retarget_mix_in(track)
     place_out(track)
     place_loops(track)
     label_mix_vocals(track)
