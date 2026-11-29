@@ -392,3 +392,21 @@ def test_missing_out_is_created(tmp_path):
     out = next(c for c in t.cues if c.kind == "out")
     mo = next(c for c in t.cues if c.kind == "mixout")
     assert out.slot == 3 and mo.slot == 2 and out.time - mo.time == 16.0 and out.time > 32.0
+
+
+def test_pop_song_swaps_on_the_final_chorus(tmp_path):
+    """Verse/chorus song with the bass on all the way: Out on the last chorus that follows the bridge, Mix Out over
+    the bridge - not a block near the end."""
+    from cueforge.library import place_out
+    from cueforge.structure import Cue
+    t = _track(tmp_path, [(0, 100)], offset_beats=0)               # bass everywhere (no drop to find)
+    t.duration = 100 * 2.0
+    t.rb["mood"] = "mid"
+    t.rb["phrases"] = [(1, "Intro"), (33, "Verse 1"), (97, "Chorus"), (161, "Verse 2"), (225, "Chorus"),
+                       (257, "Bridge"), (289, "Chorus"), (353, "Outro")]
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(48.0, "Chorus", "#f00", "chorus", 1),
+              Cue(160.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(176.0, "Out", "#f80", "out", 3)]
+    place_out(t, 8)
+    out = next(c for c in t.cues if c.kind == "out")
+    mo = next(c for c in t.cues if c.kind == "mixout")
+    assert out.time == 144.0 and mo.time == 128.0                 # chorus at beat 289 (bar 73), bridge from bar 65

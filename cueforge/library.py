@@ -663,6 +663,19 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
             # never the bar after it
             top = max(jumps.values())
             pick = max(i for i, j in jumps.items() if j >= 0.8 * top)
+    # 2. songs (rekordbox's verse/chorus moods): the same swap on the FINAL chorus - the last chorus that follows a
+    # verse/bridge, in the second half; Mix Out over the bridge before it
+    if pick is None and track.rb and str(track.rb.get("mood", "")) in ("mid", "low") and track.rb.get("phrases"):
+        from .audio import rekordbox_time_offset
+        off = rekordbox_time_offset(track.path)
+        rbt = track.rb["beat_times"]
+        ph = [(nb_(rbt[pb - 1] - off), lab) for pb, lab in align_phrases(track) if 0 < pb <= len(rbt)]
+        for k in range(len(ph) - 1, 0, -1):
+            i, lab = ph[k]
+            if (lab.startswith("Chorus") and not ph[k - 1][1].startswith("Chorus") and beats[i] >= 0.5 * dur
+                    and i - lead >= floor_i and i <= len(beats) - 16):
+                pick = i
+                break
     if pick is None:
         on_phrase = any(abs(out.time - x) < 0.05 for x in secs)   # rekordbox outro / section end: keep Out
         base = max([x for x in secs if x < out.time], default=None)
