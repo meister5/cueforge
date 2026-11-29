@@ -20,6 +20,36 @@ class DecodeError(RuntimeError):
     pass
 
 
+def decode_stereo_s16(path: str | Path, sr: int = 44100) -> np.ndarray:
+    """Decode to interleaved stereo int16 [frames, 2] at ``sr`` for playback. Same decoder (and so the same time
+    zero) as the analysis, so playback, waveform and cues share one timeline."""
+    import av
+
+    try:
+        container = av.open(str(path))
+    except Exception as e:  # pragma: no cover - depends on file
+        raise DecodeError(f"Cannot open {path}: {e}") from e
+    try:
+        streams = [s for s in container.streams if s.type == "audio"]
+        if not streams:
+            raise DecodeError(f"No audio stream in {path}")
+        stream = streams[0]
+        stream.thread_type = "AUTO"
+        resampler = av.AudioResampler(format="s16", layout="stereo", rate=sr)
+        chunks: list[np.ndarray] = []
+        for frame in container.decode(stream):
+            frame.pts = None
+            for out in resampler.resample(frame):
+                chunks.append(out.to_ndarray().reshape(-1, 2))
+        for out in resampler.resample(None):
+            chunks.append(out.to_ndarray().reshape(-1, 2))
+    finally:
+        container.close()
+    if not chunks:
+        raise DecodeError(f"No audio decoded from {path}")
+    return np.ascontiguousarray(np.concatenate(chunks).astype(np.int16))
+
+
 def decode_mono(path: str | Path, sr: int = 22050) -> np.ndarray:
     """Decode any audio file to mono float32 at ``sr``.
 

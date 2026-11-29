@@ -298,6 +298,7 @@ class TrackEditor(QWidget):
     # ---- track ----
     def set_track(self, t: Track | None, locked: bool = False) -> None:
         self._loop = None
+        self.player.clear_loop()
         same = t is self.track
         self.track = t
         self.locked = locked
@@ -429,16 +430,13 @@ class TrackEditor(QWidget):
         d = self.track.duration or 0
         t = float(np.clip(t, 0, max(0.0, d - 0.01))) if d else max(0.0, t)
         self._loop = None
+        self.player.clear_loop()
         self.player.seek(t)
         self.update_position(t)
 
     def update_position(self, pos: float | None = None):
         if pos is None:
             pos = self.player.position()
-        lp = getattr(self, "_loop", None)
-        if lp is not None and self.player.playing and pos >= lp.end - 0.01:
-            pos = lp.time + max(0.0, pos - lp.end) % max(lp.length, 0.05)
-            self.player.seek(pos)
         if self.track and self.track.duration:
             pos = min(pos, self.track.duration)
         self.detail.set_position(pos)
@@ -517,10 +515,14 @@ class TrackEditor(QWidget):
         """Play from a cue; a loop pad toggles looping (press it again to let the track run on)."""
         if c.is_loop and getattr(self, "_loop", None) is c and self.player.playing:
             self._loop = None
+            self.player.clear_loop()              # the track plays on from where the loop is
             self.message.emit("Loop off")
             return
+        self.player.clear_loop()
         self.player.play_from(c.time)
         self._loop = c if c.is_loop else None
+        if c.is_loop:
+            self.player.set_loop(c.time, c.end)   # wraps sample-exact inside the audio stream: no gap
         self.update_position(c.time)
         if c.is_loop:
             self.message.emit(f"Looping {c.name} — press the pad again to exit the loop")
@@ -637,6 +639,8 @@ class TrackEditor(QWidget):
         st = self._drag_start_state
         self._drag_start_state = None
         if abs(c.time - getattr(self, "_drag_t0", c.time)) > 1e-4:  # moved
+            if getattr(self, "_loop", None) is c and c.is_loop:
+                self.player.set_loop(c.time, c.end)    # the live loop follows the dragged cue
             self.track.undo_stack.append(st)
             self.track.redo_stack.clear()
             self._commit(f"Moved {c.name} to {_fmt(c.time)}")
@@ -846,8 +850,12 @@ class TrackEditor(QWidget):
             return
         self.track.checkpoint()
         c.length = round(self._bars_len(c.time, bars), 4) if bars else 0.0
-        if getattr(self, "_loop", None) is c and not c.is_loop:
-            self._loop = None
+        if getattr(self, "_loop", None) is c:
+            if c.is_loop:
+                self.player.set_loop(c.time, c.end)
+            else:
+                self._loop = None
+                self.player.clear_loop()
         self.detail.invalidate()
         self.overview.invalidate()
         self._commit(f"{c.name}: {bars}-bar loop" if bars else f"{c.name}: loop removed")

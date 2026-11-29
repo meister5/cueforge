@@ -86,23 +86,32 @@ def run(argv: list[str]) -> int:
         step("export", lambda: len(read_xml(export([t], tmp / "x.xml"))))
 
         def player():
-            from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from PySide6.QtCore import QEventLoop, QTimer
             from PySide6.QtWidgets import QApplication
+
+            from .gui.player import Player
             app = QApplication.instance() or QApplication([])
-            mp = QMediaPlayer()
-            ao = QAudioOutput()
-            mp.setAudioOutput(ao)
+            pl = Player()
+            errs: list[str] = []
+            pl.error.connect(errs.append)
+            pl.load(audio)
             loop = QEventLoop()
-            mp.mediaStatusChanged.connect(lambda s: loop.quit() if s in (QMediaPlayer.LoadedMedia, QMediaPlayer.InvalidMedia) else None)
-            QTimer.singleShot(8000, loop.quit)
-            mp.setSource(QUrl.fromLocalFile(str(audio)))
+            t = QTimer()
+            t.timeout.connect(lambda: loop.quit() if pl.ready or errs else None)
+            t.start(20)
+            QTimer.singleShot(15000, loop.quit)
             loop.exec()
-            st = mp.mediaStatus()
-            _ = (app, QCoreApplication)
-            if st != QMediaPlayer.LoadedMedia:
-                raise RuntimeError(f"media status {st}")
-            return {"duration_ms": mp.duration()}
+            t.stop()
+            _ = app
+            if not pl.ready:
+                raise RuntimeError(errs[0] if errs else "audio did not decode in time")
+            # gapless loop check on the decoded audio itself (no sound device needed)
+            from .gui.pcm import PCMSource
+            src = PCMSource(pl._src.pcm, pl._src.sr)
+            src.set_loop(1.0, 2.0)
+            src.seek(1.5)
+            got = len(src.read(pl._src.sr * 2))
+            return {"duration_s": round(pl.duration, 2), "gapless_loop_frames": got}
 
         step("playback", player)
         report["ok"] = True

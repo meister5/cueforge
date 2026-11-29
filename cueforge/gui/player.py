@@ -1,119 +1,233 @@
-"""Audio preview player with a smooth, interpolated position."""
+"""Gapless audio preview: the track is decoded into memory and streamed to the sound card by CueForge itself.
+
+Loops wrap on the exact sample inside the stream (no seeking, so no dropout each time round), and playback uses
+the same decoder as the analysis, so the playhead, waveform and cues share one timeline."""
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QUrl, Signal
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+import numpy as np
+from PySide6.QtCore import QIODevice, QObject, Signal
+from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
+
+from .pcm import PCMSource
+
+SR = 44100
+CH = 2
+BYTES_PER_FRAME = 2 * CH
+
+
+class _Feed(QIODevice):
+    """Pull-mode device: the audio sink asks for bytes, we hand out frames from the PCM source."""
+
+    def __init__(self, src: PCMSource, parent=None):
+        super().__init__(parent)
+        self.src = src
+
+    def readData(self, maxlen: int) -> bytes:  # noqa: N802 (Qt API)
+        frames = max(0, int(maxlen) // BYTES_PER_FRAME)
+        return self.src.read(frames).tobytes() if frames else b""
+
+    def writeData(self, data) -> int:  # noqa: N802
+        return 0
+
+    def bytesAvailable(self) -> int:  # noqa: N802
+        return (0 if self.src.at_end else 1 << 20) + super().bytesAvailable()
+
+    def isSequential(self) -> bool:  # noqa: N802
+        return True
 
 
 class Player(QObject):
     stateChanged = Signal(bool)   # playing?
     error = Signal(str)
+    _decoded = Signal(object, object, object)    # token, pcm or None, error text
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._mp = QMediaPlayer(self)
-        self._out = QAudioOutput(self)
-        self._mp.setAudioOutput(self._out)
-        self._out.setVolume(0.8)
         self._path: Path | None = None
-        self._pos = 0.0           # seconds, last known
-        self._stamp = time.monotonic()
-        self._pending_seek: float | None = None
-        self._loaded = False
-        self._guard_until = 0.0
-        self._guard_target = 0.0
-        self._mp.positionChanged.connect(self._on_pos)
-        self._mp.playbackStateChanged.connect(self._on_state)
-        self._mp.mediaStatusChanged.connect(self._on_status)
-        self._mp.errorOccurred.connect(lambda e, s: self.error.emit(s))
+        self._src: PCMSource | None = None
+        self._feed: _Feed | None = None
+        self._sink: QAudioSink | None = None
+        self._volume = 0.8
+        self._token = 0
+        self._pos = 0.0               # position while not playing / before audio starts
+        self._want_play = False
+        self._want_loop: tuple[float, float] | None = None
+        self._playing = False
+        self._last_us = -1
+        self._last_us_at = 0.0
+        self._decoded.connect(self._on_decoded)
 
-    # ---- api ----
+    # ---- loading (decoded on a background thread) ----
     def load(self, path: Path | None) -> None:
         self.stop()
         self._path = path
+        self._src = None
+        self._feed = None
         self._pos = 0.0
-        self._loaded = False
-        self._pending_seek = None
-        self._mp.setSource(QUrl.fromLocalFile(str(path)) if path else QUrl())
+        self._want_play = False
+        self._want_loop = None
+        self._token += 1
+        if path is None:
+            return
+        token = self._token
 
+        def work():
+            try:
+                from ..audio import decode_stereo_s16
+                pcm = decode_stereo_s16(path, SR)
+                self._decoded.emit(token, pcm, None)
+            except Exception as e:  # pragma: no cover - depends on file
+                self._decoded.emit(token, None, str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_decoded(self, token, pcm, err) -> None:
+        if token != self._token:
+            return                      # a newer track was loaded meanwhile
+        if pcm is None:
+            self.error.emit(f"Cannot play this file: {err}")
+            return
+        self._src = PCMSource(pcm, SR)
+        self._src.seek(self._pos)
+        if self._want_loop:
+            self._src.set_loop(*self._want_loop)
+        if self._want_play:
+            self._start_sink()
+
+    @property
+    def ready(self) -> bool:
+        return self._src is not None
+
+    @property
+    def duration(self) -> float:
+        return self._src.n / SR if self._src else 0.0
+
+    # ---- api ----
     def set_volume(self, v: float) -> None:
-        self._out.setVolume(max(0.0, min(1.0, v)))
+        self._volume = max(0.0, min(1.0, v))
+        if self._sink is not None:
+            self._sink.setVolume(self._volume)
 
     def volume(self) -> float:
-        return self._out.volume()
+        return self._volume
 
     @property
     def playing(self) -> bool:
-        return self._mp.playbackState() == QMediaPlayer.PlayingState
+        return self._playing
 
     def position(self) -> float:
-        if self.playing and self._pending_seek is None:
-            return self._pos + (time.monotonic() - self._stamp) * self._mp.playbackRate()
-        return self._pos
+        if not self._playing or self._sink is None or self._src is None:
+            return self._pos
+        us = self._sink.processedUSecs()
+        now = time.monotonic()
+        if us != self._last_us:
+            self._last_us, self._last_us_at = us, now
+        # the sink reports in steps of its audio period: interpolate between reports (capped)
+        us_now = us + min(now - self._last_us_at, 0.06) * 1e6
+        frames = int(us_now * SR / 1e6)
+        return self._src.source_time_at(min(frames, max(0, self._src.served - 1)))
 
     def seek(self, t: float) -> None:
         t = max(0.0, t)
+        was = self._playing
+        if was:
+            self._stop_sink()
         self._pos = t
-        self._stamp = time.monotonic()
-        self._guard_until = time.monotonic() + 0.35
-        self._guard_target = t
-        if self._loaded:
-            self._mp.setPosition(int(round(t * 1000)))
-        else:
-            self._pending_seek = t
+        if self._src is not None:
+            self._src.seek(t)
+        if was:
+            self._start_sink()
+
+    def set_loop(self, start: float, end: float) -> None:
+        self._want_loop = (start, end)
+        if self._src is not None:
+            self._src.set_loop(start, end)
+
+    def clear_loop(self) -> None:
+        self._want_loop = None
+        if self._src is not None:
+            self._src.clear_loop()
 
     def play(self) -> None:
         if self._path is None:
             return
-        self._stamp = time.monotonic()
-        self._mp.play()
+        self._want_play = True
+        if self._src is not None and not self._playing:
+            if self._src.at_end:
+                self._src.seek(0.0)
+                self._pos = 0.0
+            self._start_sink()
 
     def pause(self) -> None:
-        self._pos = self.position()
-        self._mp.pause()
+        self._want_play = False
+        if self._playing:
+            self._pos = self.position()
+            self._stop_sink()
+            if self._src is not None:
+                self._src.seek(self._pos)
 
     def toggle(self) -> None:
-        self.pause() if self.playing else self.play()
+        self.pause() if self._playing else self.play()
 
     def stop(self) -> None:
-        self._mp.stop()
+        self._want_play = False
+        if self._playing:
+            self._pos = self.position()
+        self._stop_sink()
 
     def play_from(self, t: float) -> None:
         self.seek(t)
         self.play()
 
-    # ---- internals ----
-    def _on_pos(self, ms: int) -> None:
-        if self._pending_seek is not None:
+    # ---- sink ----
+    def _start_sink(self) -> None:
+        dev = QMediaDevices.defaultAudioOutput()
+        fmt = QAudioFormat()
+        fmt.setSampleRate(SR)
+        fmt.setChannelCount(CH)
+        fmt.setSampleFormat(QAudioFormat.Int16)
+        if dev.isNull():
+            self.error.emit("No audio output device")
             return
-        new = ms / 1000.0
-        if time.monotonic() < self._guard_until and abs(new - self._guard_target) > 0.25:
-            return  # stale report from before a seek
-        # Only resync when the reported position is meaningfully different (avoids jitter)
-        if not self.playing or abs(new - self.position()) > 0.04:
-            self._pos = new
-            self._stamp = time.monotonic()
+        self._sink = QAudioSink(dev, fmt, self)
+        self._sink.setBufferSize(int(SR * BYTES_PER_FRAME * 0.08))   # ~80 ms: low latency, no underruns
+        self._sink.setVolume(self._volume)
+        self._sink.stateChanged.connect(self._on_sink_state)
+        self._feed = _Feed(self._src, self)
+        self._feed.open(QIODevice.ReadOnly)
+        self._last_us, self._last_us_at = -1, time.monotonic()
+        self._sink.start(self._feed)
+        if not self._playing:
+            self._playing = True
+            self.stateChanged.emit(True)
 
-    def _on_state(self, st) -> None:
-        if st != QMediaPlayer.PlayingState:
-            self._pos = self._mp.position() / 1000.0 if st == QMediaPlayer.StoppedState and self._pos == 0 else self._pos
-        else:
-            self._stamp = time.monotonic()
-        self.stateChanged.emit(st == QMediaPlayer.PlayingState)
+    def _stop_sink(self) -> None:
+        sink, self._sink = self._sink, None
+        if sink is not None:
+            try:
+                sink.stateChanged.disconnect(self._on_sink_state)
+            except (RuntimeError, TypeError):
+                pass
+            sink.stop()
+            sink.deleteLater()
+        if self._feed is not None:
+            self._feed.close()
+            self._feed = None
+        if self._playing:
+            self._playing = False
+            self.stateChanged.emit(False)
 
-    def _on_status(self, status) -> None:
-        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
-            self._loaded = True
-            if self._pending_seek is not None:
-                t = self._pending_seek
-                self._pending_seek = None
-                self._mp.setPosition(int(round(t * 1000)))
-                self._pos = t
-                self._stamp = time.monotonic()
-        elif status == QMediaPlayer.EndOfMedia:
-            self._pos = self._mp.duration() / 1000.0
-        elif status == QMediaPlayer.InvalidMedia:
-            self.error.emit("Cannot play this file")
+    def _on_sink_state(self, st) -> None:
+        if st == QAudio.State.IdleState and self._src is not None and self._src.at_end:
+            self._pos = self.duration
+            self._want_play = False
+            self._stop_sink()
+        elif st == QAudio.State.StoppedState and self._sink is not None and self._sink.error() != QAudio.Error.NoError:
+            self.error.emit(f"Audio output error: {self._sink.error()}")
+            self._stop_sink()
+
+
+__all__ = ["Player", "SR", "np"]
