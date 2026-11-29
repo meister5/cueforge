@@ -13,7 +13,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -58,3 +58,36 @@ jobs:
         with:
           files: CueForge-windows.zip
           generate_release_notes: true
+
+  macos-build:
+    needs: test
+    runs-on: macos-14          # Apple Silicon
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Fetch beat model
+        run: |
+          mkdir -p models
+          curl -fsSL -o models/beat_this_final0.onnx "https://github.com/meister5/cueforge/releases/download/model-v1/beat_this_final0.onnx"
+      - name: Build
+        run: pyinstaller packaging/cueforge.spec --noconfirm
+      - name: Self-test the frozen app (decode, model, analysis, export, Qt playback, GPU probe)
+        run: |
+          dist/CueForge.app/Contents/MacOS/CueForge --selftest "$RUNNER_TEMP/selftest.json"
+          code=$?
+          cat "$RUNNER_TEMP/selftest.json"
+          exit $code
+      - name: Zip
+        run: ditto -c -k --keepParent dist/CueForge.app CueForge-macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CueForge-macos
+          path: CueForge-macos.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: CueForge-macos.zip

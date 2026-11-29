@@ -1,6 +1,7 @@
 # PyInstaller spec — build with:  pyinstaller packaging/cueforge.spec --noconfirm
 # Expects the beat model at models/beat_this_final0.onnx (CI downloads it from the model-v1 release).
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
@@ -33,12 +34,34 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
+MAC = sys.platform == "darwin"
+ICON = ROOT / "cueforge" / "assets" / ("cueforge.icns" if MAC else "cueforge.ico")
+
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
     name="CueForge",
-    icon=str(ROOT / "cueforge" / "assets" / "cueforge.ico"),
+    icon=str(ICON),
     console=False,
     upx=False,
+    argv_emulation=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="CueForge", upx=False)
+
+if MAC:
+    from cueforge import __version__
+    app = BUNDLE(
+        coll,
+        name="CueForge.app",
+        icon=str(ICON),
+        bundle_identifier="io.github.meister5.cueforge",
+        version=__version__,
+        info_plist={
+            "CFBundleName": "CueForge",
+            "CFBundleDisplayName": "CueForge",
+            "CFBundleShortVersionString": __version__,
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+            "NSMicrophoneUsageDescription": "CueForge does not record audio.",
+        },
+    )
