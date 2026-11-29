@@ -13,7 +13,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -66,7 +66,7 @@ jobs:
 
   macos-build:
     needs: test
-    runs-on: macos-14          # Apple Silicon
+    runs-on: macos-latest      # Apple Silicon
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
