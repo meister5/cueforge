@@ -4,7 +4,13 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
+import os
+import time
+
+from .wavedata import column_heights, display_wave
+from . import wavegl
 
 from ..features import WAVE_FPS
 from ..library import Track
@@ -62,14 +68,25 @@ def mix_windows(track) -> list[tuple[float, float, str, QColor]]:
         out.append((a.time, b.time, label + bars, QColor(a.color)))
     return out
 
-class _Base(QWidget):
-    seekRequested = Signal(float)
+SHOW_FPS = bool(os.environ.get("CUEFORGE_FPS"))
+BG = QColor("#111317")
+
+
+class _Base:
+    """Shared logic for the CPU (QWidget) and GPU (QOpenGLWidget) versions of both waveform views."""
+
+    is_gl = False
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.track: Track | None = None
         self.position = 0.0
         self.selected_cue: Cue | None = None
+        self.color_mode = "3band"
+        self.animating = False
+        self._dw = None
+        self._dw_track = None
+        self._frames: list[float] = []
         self.setMouseTracking(True)
 
     def set_track(self, track: Track | None) -> None:
@@ -79,10 +96,70 @@ class _Base(QWidget):
         self.invalidate()
 
     def invalidate(self) -> None:
+        self._dw_track = None   # waveform data may have changed (re-analysis)
         self.update()
 
+    def set_color_mode(self, mode: str) -> None:
+        self.color_mode = mode if mode in wavegl.COLOR_MODES else "3band"
+        self.invalidate()
+
+    # ---- band data ----
+    def _display_wave(self):
+        if self._dw_track is not self.track:
+            self._dw = display_wave(self.track) if self.track is not None and self.track.analyzed else None
+            self._dw_track = self.track
+        return self._dw
+
+    def _columns(self) -> int:
+        return max(1, int(round(self.width() * self.devicePixelRatioF())))
+
+    def _band_rect(self) -> QRectF:
+        raise NotImplementedError
+
+    def _band_span(self) -> tuple[float, float]:
+        raise NotImplementedError
+
+    def _heights(self, columns: int) -> np.ndarray | None:
+        dw = self._display_wave()
+        if dw is None:
+            return None
+        a, b = self._band_span()
+        return column_heights(dw, a, b, columns)
+
+    def _has_waveform(self) -> bool:
+        return self.track is not None and self.track.analyzed
+
+    # ---- painting (CPU path; the GL classes override paintGL) ----
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.fillRect(self.rect(), BG)
+        if self._has_waveform():
+            r = self._band_rect()
+            dpr = self.devicePixelRatioF()
+            hs = self._heights(self._columns())
+            if hs is not None:
+                img = self._cpu_band_image(hs, int(round(r.width() * dpr)), int(round(r.height() * dpr)))
+                img.setDevicePixelRatio(dpr)
+                p.drawImage(r.topLeft(), img)
+        self._paint_overlays(p)
+        self._paint_fps(p)
+        p.end()
+
+    def _cpu_band_image(self, hs, w, h):
+        return wavegl.render_cpu(hs, w, h, self.color_mode)
+
+    def _paint_fps(self, p: QPainter) -> None:
+        if not SHOW_FPS:
+            return
+        now = time.perf_counter()
+        self._frames = [t for t in self._frames if now - t < 1.0] + [now]
+        p.setPen(QColor("#00ff88"))
+        p.drawText(QPointF(6, 14), f"{len(self._frames)} fps {'GPU' if self.is_gl else 'CPU'}")
+
     def set_position(self, t: float) -> None:
-        if abs(t - self.position) > 1e-4:
+        # while animating, always schedule a frame: the GPU view's vsync loop must keep running even if
+        # the player clock stalls for a moment (otherwise nothing would request the next frame)
+        if abs(t - self.position) > 1e-4 or self.animating:
             self.position = t
             self.update()
 
@@ -91,55 +168,50 @@ class _Base(QWidget):
         return self.track.duration if self.track else 0.0
 
 
-class OverviewWaveform(_Base):
+class _OverviewLogic(_Base):
     """Whole-track waveform; click/drag to seek."""
+    STRIP = 6
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumHeight(64)
         self.setMaximumHeight(80)
-        self._img: QImage | None = None
-        self._img_key = None
+        self._hcache = None
+        self._icache = None
         self._dragging = False
         self.setCursor(Qt.PointingHandCursor)
 
     def invalidate(self) -> None:
-        self._img = None
-        self.update()
+        self._hcache = self._icache = None
+        super().invalidate()
 
-    def _render(self, w: int, h: int) -> QImage:
-        img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-        img.fill(QColor(theme.PANEL))
-        wave = self.track.wave if self.track else None
-        if wave is None or len(wave) == 0:
-            return img
-        n = len(wave)
-        edges = np.linspace(0, n, w + 1).astype(int)
-        mx = np.maximum.reduceat(wave.astype(np.float32), np.minimum(edges[:-1], n - 1), axis=0) / 255.0
-        p = QPainter(img)
-        mid = h / 2
-        for k, (col, scale) in enumerate(((LOW_C, 1.0), (MID_C, 0.75), (HIGH_C, 0.45))):
-            hh = mx[:, k] * scale * (h / 2 - 2)
-            p.setPen(col)
-            p.drawLines([QLineF(float(x), mid - hh[x], float(x), mid + hh[x]) for x in np.where(hh > 0.5)[0]])
-        p.end()
-        return img
+    def _band_rect(self) -> QRectF:
+        return QRectF(0, 0, self.width(), self.height() - self.STRIP)
 
-    def paintEvent(self, ev):
-        p = QPainter(self)
+    def _band_span(self) -> tuple[float, float]:
+        return 0.0, max(self.duration, 1e-6)
+
+    def _heights(self, columns: int):
+        key = (id(self.track), columns, self._dw_track is self.track)
+        if self._hcache is None or self._hcache[0] != key:
+            self._hcache = (key, super()._heights(columns))
+        return self._hcache[1]
+
+    def _cpu_band_image(self, hs, w, h):
+        key = (id(hs), w, h, self.color_mode)
+        if self._icache is None or self._icache[0] != key:
+            self._icache = (key, super()._cpu_band_image(hs, w, h))
+        return self._icache[1]
+
+    def _paint_overlays(self, p: QPainter) -> None:
         w, h = self.width(), self.height()
-        strip = 6
+        strip = self.STRIP
         wh = h - strip
         if self.track is None or not self.track.analyzed:
             p.fillRect(self.rect(), QColor(theme.PANEL))
             p.setPen(QColor(theme.MUTED))
             p.drawText(self.rect(), Qt.AlignCenter, "Select an analyzed track" if self.track is None else "Not analyzed yet")
             return
-        key = (id(self.track), w, wh)
-        if self._img is None or self._img_key != key:
-            self._img = self._render(w, wh)
-            self._img_key = key
-        p.drawImage(0, 0, self._img)
         dur = max(self.duration, 1e-6)
         # played region dim
         px = self.position / dur * w
@@ -197,26 +269,17 @@ class OverviewWaveform(_Base):
         self._dragging = False
 
     def resizeEvent(self, ev):
-        self._img = None
+        self._hcache = self._icache = None
         super().resizeEvent(ev)
 
 
-class DetailWaveform(_Base):
+class _DetailLogic(_Base):
     """Zoomed, scrolling waveform centred on the playhead.
 
     - drag the waveform to scrub, click to seek
     - drag a cue flag to move it (snaps to the beat grid; hold Alt for free placement)
     - mouse wheel zooms, double-click a cue to rename, right-click for options
     """
-
-    cueSelected = Signal(object)
-    cueMoveStarted = Signal(object)
-    cueMoved = Signal(object, float)          # cue, new time (during drag)
-    cueMoveFinished = Signal(object)
-    cueRenameRequested = Signal(object)
-    contextRequested = Signal(object, float, object)   # cue or None, time, global QPoint
-    scrubStarted = Signal()
-    scrubFinished = Signal()
 
     FLAG_H = 16
 
@@ -257,10 +320,15 @@ class DetailWaveform(_Base):
                 best, bd = c, d
         return best
 
-    def paintEvent(self, ev):
-        p = QPainter(self)
+    def _band_rect(self) -> QRectF:
+        top, bottom = self.FLAG_H + 2, self.height() - 12
+        return QRectF(0, top, self.width(), max(1, bottom - top))
+
+    def _band_span(self) -> tuple[float, float]:
+        return self._x2t(0), self._x2t(self.width())
+
+    def _paint_overlays(self, p: QPainter) -> None:
         w, h = self.width(), self.height()
-        p.fillRect(self.rect(), QColor("#111317"))
         t = self.track
         if t is None or not t.analyzed:
             p.setPen(QColor(theme.MUTED))
@@ -301,31 +369,6 @@ class DetailWaveform(_Base):
             elif self.window_s <= 30:
                 p.setPen(QPen(QColor(255, 255, 255, 38), 1))
                 p.drawLine(QPointF(x, top + 6), QPointF(x, bottom - 6))
-        # waveform
-        wave = t.wave
-        if wave is not None and len(wave):
-            n = len(wave)
-            xs = np.arange(w)
-            ts = self._x2t(xs) * WAVE_FPS
-            i0 = np.floor(ts).astype(int)
-            spp = self.window_s * WAVE_FPS / w  # samples per pixel
-            valid = (i0 >= 0) & (i0 < n)
-            vals = np.zeros((w, 3), np.float32)
-            if valid.any():
-                xv = np.where(valid)[0]
-                if spp > 1.5:
-                    starts = i0[xv]
-                    end = int(min(n, starts[-1] + int(np.ceil(spp))))
-                    seg = np.maximum.reduceat(wave[:end], starts, axis=0)
-                    vals[xv] = seg
-                else:
-                    vals[xv] = wave[i0[xv]]
-            vals /= 255.0
-            for k, (col, scale) in enumerate(((LOW_C, 1.0), (MID_C, 0.72), (HIGH_C, 0.42))):
-                p.setPen(col)
-                hh = vals[:, k] * scale * amp
-                xs_on = np.where(hh > 0.5)[0]
-                p.drawLines([QLineF(float(x), mid - hh[x], float(x), mid + hh[x]) for x in xs_on])
         # phrasing mix windows: shaded band + label so the blend is obvious
         for a, b, lbl, col in mix_windows(t):
             if b < t0 or a > t1:
@@ -472,3 +515,88 @@ class DetailWaveform(_Base):
         d = ev.angleDelta().y()
         if d:
             self.zoom(0.85 if d > 0 else 1 / 0.85)
+
+
+# ------------------------------------------------------------------------------------------- concrete widgets
+class _GLMixin:
+    """GPU path: bands drawn by a shader, overlays by QPainter on top; repaints paced by the display (vsync)."""
+
+    is_gl = True
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._renderer = None
+        self._gl_failed = False
+        self.frameSwapped.connect(self._on_swapped)
+
+    def paintEvent(self, ev):            # let QOpenGLWidget run paintGL (not the CPU paintEvent)
+        QOpenGLWidget.paintEvent(self, ev)
+
+    def initializeGL(self):
+        self._renderer = wavegl.GLWaveRenderer()
+        self._gl_failed = not self._renderer.initialize()
+        ctx = self.context()
+        if ctx is not None:
+            ctx.aboutToBeDestroyed.connect(self._cleanup_gl)
+
+    def _cleanup_gl(self):
+        if self._renderer is not None:
+            self.makeCurrent()
+            self._renderer.cleanup()
+            self.doneCurrent()
+            self._renderer = None
+
+    def paintGL(self):
+        from PySide6.QtGui import QOpenGLContext
+        gl = QOpenGLContext.currentContext().functions()
+        gl.glClearColor(BG.redF(), BG.greenF(), BG.blueF(), 1.0)
+        gl.glClear(0x00004000)   # GL_COLOR_BUFFER_BIT
+        dpr = self.devicePixelRatioF()
+        r = self._band_rect()
+        hs = self._heights(self._columns()) if self._has_waveform() else None
+        if hs is not None and not self._gl_failed:
+            try:
+                self._renderer.draw(hs, int(round(r.width() * dpr)), int(round(r.height() * dpr)), self.color_mode,
+                                    origin=(int(round(r.x() * dpr)), int(round((self.height() - r.bottom()) * dpr))))
+            except Exception:
+                self._gl_failed = True
+        p = QPainter(self)
+        if hs is not None and self._gl_failed:   # shader broke at runtime: same picture from the CPU
+            img = self._cpu_band_image(hs, int(round(r.width() * dpr)), int(round(r.height() * dpr)))
+            img.setDevicePixelRatio(dpr)
+            p.drawImage(r.topLeft(), img)
+        self._paint_overlays(p)
+        self._paint_fps(p)
+        p.end()
+
+    def _on_swapped(self):
+        if self.animating:
+            self.frameRequested.emit()
+
+
+_OVERVIEW_SIGNALS = {"seekRequested": Signal(float), "frameRequested": Signal()}
+_DETAIL_SIGNALS = {
+    "seekRequested": Signal(float), "frameRequested": Signal(),
+    "cueSelected": Signal(object), "cueMoveStarted": Signal(object),
+    "cueMoved": Signal(object, float),                    # cue, new time (during drag)
+    "cueMoveFinished": Signal(object), "cueRenameRequested": Signal(object),
+    "contextRequested": Signal(object, float, object),    # cue or None, time, global QPoint
+    "scrubStarted": Signal(), "scrubFinished": Signal(),
+}
+
+OverviewWaveformCPU = type("OverviewWaveformCPU", (_OverviewLogic, QWidget), dict(_OVERVIEW_SIGNALS))
+DetailWaveformCPU = type("DetailWaveformCPU", (_DetailLogic, QWidget), dict(_DETAIL_SIGNALS))
+OverviewWaveformGL = type("OverviewWaveformGL", (_GLMixin, _OverviewLogic, QOpenGLWidget), dict(_OVERVIEW_SIGNALS))
+DetailWaveformGL = type("DetailWaveformGL", (_GLMixin, _DetailLogic, QOpenGLWidget), dict(_DETAIL_SIGNALS))
+
+# names used elsewhere (and by tests) for the CPU versions
+OverviewWaveform = OverviewWaveformCPU
+DetailWaveform = DetailWaveformCPU
+
+
+def make_overview(use_gpu: bool = True, parent=None):
+    return OverviewWaveformGL(parent) if use_gpu and wavegl.gl_available() else OverviewWaveformCPU(parent)
+
+
+def make_detail(use_gpu: bool = True, parent=None):
+    return DetailWaveformGL(parent) if use_gpu and wavegl.gl_available() else DetailWaveformCPU(parent)

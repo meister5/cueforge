@@ -42,6 +42,14 @@ def main() -> int:
     from .main_window import MainWindow
 
     sys.excepthook = _excepthook
+    # waveforms render with OpenGL: vsync'd double buffering, set before the application exists
+    from PySide6.QtCore import Qt as _Qt
+    from PySide6.QtGui import QSurfaceFormat
+    fmt = QSurfaceFormat()
+    fmt.setSwapInterval(1)
+    fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+    QSurfaceFormat.setDefaultFormat(fmt)
+    QApplication.setAttribute(_Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)

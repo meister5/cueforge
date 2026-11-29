@@ -63,6 +63,7 @@ precision mediump float;
 #endif
 uniform sampler2D u_tex;
 uniform vec2 u_vp;        // viewport size in px
+uniform vec2 u_origin;    // viewport origin in window px (GL: from bottom-left)
 uniform float u_amp;      // px for amplitude 1.0
 uniform vec3 u_scales;
 uniform vec3 u_c0;
@@ -70,8 +71,9 @@ uniform vec3 u_c1;
 uniform vec3 u_c2;
 uniform vec3 u_bg;
 void main() {
-    vec3 h = texture2D(u_tex, vec2(gl_FragCoord.x / u_vp.x, 0.5)).rgb;
-    float d = abs(gl_FragCoord.y - u_vp.y * 0.5);
+    vec2 fc = gl_FragCoord.xy - u_origin;
+    vec3 h = texture2D(u_tex, vec2(fc.x / u_vp.x, 0.5)).rgb;
+    float d = abs(fc.y - u_vp.y * 0.5);
     vec3 c = u_bg;
     if (h.r > 0.0 && d <= h.r * u_scales.x * u_amp) c = u_c0;
     if (h.g > 0.0 && d <= h.g * u_scales.y * u_amp) c = u_c1;
@@ -132,17 +134,19 @@ class GLWaveRenderer:
         rgba[: len(heights), :3] = (np.clip(heights, 0, 1) * 255 + 0.5).astype(np.uint8)
         self.tex.setData(QOpenGLTexture.RGBA, QOpenGLTexture.UInt8, rgba.tobytes())
 
-    def draw(self, heights: np.ndarray, viewport_w: int, viewport_h: int, mode: str) -> None:
+    def draw(self, heights: np.ndarray, viewport_w: int, viewport_h: int, mode: str,
+             origin: tuple[int, int] = (0, 0)) -> None:
         from PySide6.QtGui import QOpenGLContext, QVector2D, QVector3D
         gl = QOpenGLContext.currentContext().functions()
         GL_FLOAT, GL_TRIANGLE_STRIP = 0x1406, 0x0005
         self._upload(heights)
-        gl.glViewport(0, 0, int(viewport_w), int(viewport_h))
+        gl.glViewport(int(origin[0]), int(origin[1]), int(viewport_w), int(viewport_h))
         p = self.prog
         p.bind()
         self.tex.bind(0)
         p.setUniformValue1i(p.uniformLocation("u_tex"), 0)
         p.setUniformValue(p.uniformLocation("u_vp"), QVector2D(float(viewport_w), float(viewport_h)))
+        p.setUniformValue(p.uniformLocation("u_origin"), QVector2D(float(origin[0]), float(origin[1])))
         p.setUniformValue1f(p.uniformLocation("u_amp"), float(_amp(viewport_h)))
         p.setUniformValue(p.uniformLocation("u_scales"), QVector3D(*BAND_SCALES))
         for name, col in zip(("u_c0", "u_c1", "u_c2"), band_colors(mode)):

@@ -18,7 +18,7 @@ from ..structure import COLORS, SLOT_LETTERS, Cue, bar_features, find_segments
 from . import theme
 from .dialogs import CueEditDialog
 from .player import Player
-from .waveform import DetailWaveform, OverviewWaveform, _fmt
+from .waveform import _fmt, make_detail, make_overview
 
 
 def _contrast(c: str) -> str:
@@ -159,8 +159,14 @@ class TrackEditor(QWidget):
         mid = QHBoxLayout()
         wcol = QVBoxLayout()
         wcol.setSpacing(4)
-        self.overview = OverviewWaveform()
-        self.detail = DetailWaveform()
+        gpu = getattr(self.settings, "gpu_waveform", True)
+        self.overview = make_overview(gpu)
+        self.detail = make_detail(gpu)
+        mode = getattr(self.settings, "waveform_colors", "3band")
+        self.overview.set_color_mode(mode)
+        self.detail.set_color_mode(mode)
+        # GPU views: one position update per display refresh while playing (vsync-paced)
+        self.detail.frameRequested.connect(self.update_position)
         wcol.addWidget(self.overview)
         wcol.addWidget(self.detail, 1)
 
@@ -433,6 +439,14 @@ class TrackEditor(QWidget):
 
     def _on_play_state(self, playing: bool):
         self.btn_play.setText("⏸  Pause" if playing else "▶  Play")
+        self.detail.animating = self.overview.animating = playing
+        if playing:
+            self.detail.update()     # starts the vsync loop on the GPU view
+
+    @property
+    def frame_paced(self) -> bool:
+        """True while the GPU view drives position updates itself (the window timer can skip them)."""
+        return self.detail.is_gl and self.detail.animating
 
     def _scrub_start(self):
         self._was_playing_before_scrub = self.player.playing

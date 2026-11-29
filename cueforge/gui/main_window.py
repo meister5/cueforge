@@ -671,7 +671,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ misc
     def _tick(self):
-        if self.editor.track is not None:
+        if self.editor.track is not None and not self.editor.frame_paced:
             self.editor.update_position()
 
     def _restore_geometry(self):
