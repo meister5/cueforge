@@ -210,12 +210,20 @@ def build_tree(tracks: list[Track], opts: ExportOptions, previous: dict[str, lis
             kept_hot_t = [float(m.get("Start", 0)) for m in keep if m.get("Num", "-1") not in ("-1", "")]
             ours = [c for c in ours if not any(abs(c.time + off - k) < 0.05 for k in kept_hot_t)]  # DJ already has it
             if kept_slots:
-                # DJ already uses some pads: ours go to the free pads, in time order, most important first if short
-                free = [i for i in range(8) if i not in kept_slots]
+                # DJ already uses some pads: ours keep their own pad wherever it's free (the layout stays fixed);
+                # only the ones whose pad the DJ took move to a free pad, most important first
                 prio = {"intro": 0, "mixin": 0, "drop": 1, "chorus": 1, "mixout": 2, "out": 2, "outro": 2,
                         "loop": 3, "break": 3, "build": 4, "custom": 1}
-                chosen = sorted(sorted(ours, key=lambda c: (prio.get(c.kind, 5), c.time))[:len(free)], key=lambda c: c.time)
-                placed = list(zip(free, chosen))
+                placed = [(c.slot, c) for c in ours if c.slot not in kept_slots]
+                taken = kept_slots | {s for s, _ in placed}
+                free = [i for i in range(8) if i not in taken]
+                bumped = sorted((c for c in ours if c.slot in kept_slots), key=lambda c: (prio.get(c.kind, 5), c.time))
+                placed += list(zip(free, bumped))
+                for c in bumped[len(free):]:
+                    # no free pad left: an important cue (Mix In, Drop...) takes the pad of a less important one of ours
+                    worst = max(placed, key=lambda sc: (prio.get(sc[1].kind, 5), sc[1].time), default=None)
+                    if worst is not None and prio.get(worst[1].kind, 5) > prio.get(c.kind, 5):
+                        placed[placed.index(worst)] = (worst[0], c)
             else:
                 placed = [(c.slot, c) for c in ours]
             for slot, c in sorted(placed, key=lambda x: x[0]):

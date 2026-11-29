@@ -562,6 +562,21 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "No analyzed tracks to export.")
             return
         name = dlg.playlist.text().strip() or playlist
+        if self.settings.review_before_export:
+            from .review import ReviewDialog
+            rv = ReviewDialog(chosen, self.settings, self)
+            if not rv.exec():
+                return
+            chosen = rv.accepted_tracks()
+            for t in chosen:
+                self.model.refresh_track(t)
+            if self.editor.track in chosen:
+                self.editor.refresh()
+            if not chosen:
+                return
+        if self.settings.export_target == "rekordbox":
+            self._write_to_rekordbox(chosen, name)
+            return
         path = self.settings.export_path
         existing = None
         if self.settings.protect_existing:
@@ -581,6 +596,35 @@ class MainWindow(QMainWindow):
             return
         self.settings.save()
         ExportDoneDialog(path, name, len(chosen), self.settings.rekordbox_collection_xml if existing is not None else "", self).exec()
+
+    def _write_to_rekordbox(self, tracks: list, name: str):
+        from ..rbwrite import RekordboxRunning, write_cues
+        while True:
+            try:
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                    rep = write_cues(tracks, self.settings.export_options(name, None),
+                                     protect_existing=self.settings.protect_existing)
+                finally:
+                    QApplication.restoreOverrideCursor()
+                break
+            except RekordboxRunning:
+                if QMessageBox.question(self, APP_NAME, "rekordbox is open. Close it (it rewrites its library when it "
+                                        "quits), then click Retry.", QMessageBox.Retry | QMessageBox.Cancel) != QMessageBox.Retry:
+                    return
+            except Exception as e:
+                QMessageBox.critical(self, APP_NAME, f"Couldn't write to rekordbox — nothing was changed.\n\n{e}")
+                return
+        self.settings.save()
+        msg = f"Wrote {rep.cues} cues to {rep.written} track(s) in rekordbox.\nOpen rekordbox and they're there."
+        if rep.backup:
+            msg += f"\n\nYour library was backed up first:\n{rep.backup}"
+        if rep.not_in_rekordbox:
+            n = len(rep.not_in_rekordbox)
+            msg += (f"\n\n{n} track(s) aren't in your rekordbox collection yet, so they got no cues "
+                    f"(add them to rekordbox and export again, or use the XML option):\n  "
+                    + "\n  ".join(rep.not_in_rekordbox[:8]) + ("\n  …" if n > 8 else ""))
+        QMessageBox.information(self, APP_NAME, msg)
 
     def _on_profile(self, i: int):
         prof = self.profile.itemData(i)

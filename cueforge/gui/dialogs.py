@@ -99,10 +99,24 @@ class ExportDialog(QDialog):
         self.settings = settings
         lay = QVBoxLayout(self)
 
-        intro = QLabel("Writes a <b>rekordbox XML</b> file with your beat grids, hot cues, memory cues, key and energy. "
-                       "Your music files are not modified.")
+        tg = QGroupBox("Where to")
+        tl = QVBoxLayout(tg)
+        self.t_db = QRadioButton("Straight into rekordbox (recommended) — no importing. rekordbox must be closed; "
+                                 "your library is backed up first.")
+        self.t_xml = QRadioButton("rekordbox XML file — import it in rekordbox afterwards")
+        (self.t_xml if settings.export_target == "xml" else self.t_db).setChecked(True)
+        tl.addWidget(self.t_db)
+        tl.addWidget(self.t_xml)
+        self.review = QCheckBox("Review the cues before exporting")
+        self.review.setChecked(settings.review_before_export)
+        tl.addWidget(self.review)
+        lay.addWidget(tg)
+        intro = QLabel("Hot cues, memory cues and loops go to the tracks already in your rekordbox collection; "
+                       "rekordbox keeps its own beat grids. Your music files are not modified.")
         intro.setWordWrap(True)
+        intro.setObjectName("muted")
         lay.addWidget(intro)
+        self._xml_widgets: list = []
 
         form = QFormLayout()
         self.playlist = QLineEdit(playlist)
@@ -118,6 +132,7 @@ class ExportDialog(QDialog):
         self.merge = QCheckBox("Keep playlists already in this file (recommended — point rekordbox at one file once)")
         self.merge.setChecked(settings.export_merge)
         lay.addWidget(self.merge)
+        self._xml_widgets += [self.playlist, self.path, browse, self.merge]
 
         g = QGroupBox("Tracks")
         gl = QVBoxLayout(g)
@@ -136,12 +151,14 @@ class ExportDialog(QDialog):
         self.protect = QCheckBox("Keep hot cues, memory cues and loops I already set in rekordbox")
         self.protect.setChecked(settings.protect_existing)
         pl.addWidget(self.protect)
-        for line in ("rekordbox replaces a track's cues when it imports it. To keep yours, first export your collection",
-                     "in rekordbox (<b>File → Export Collection in xml format</b>) and pick that file below.",
+        self._xml_lines = []
+        for line in ("XML only: rekordbox replaces a track's cues when it imports it. To keep yours, first export your",
+                     "collection in rekordbox (<b>File → Export Collection in xml format</b>) and pick that file below.",
                      "CueForge then puts your cues back exactly and only fills your empty pads."):
             hl = QLabel(line)
             hl.setObjectName("muted")
             pl.addWidget(hl)
+            self._xml_lines.append(hl)
         rrow = QHBoxLayout()
         self.rbxml = QLineEdit(settings.rekordbox_collection_xml)
         self.rbxml.setPlaceholderText("rekordbox collection XML (exported from rekordbox)")
@@ -150,10 +167,10 @@ class ExportDialog(QDialog):
         rrow.addWidget(self.rbxml, 1)
         rrow.addWidget(rb_browse)
         pl.addLayout(rrow)
-        self.protect.toggled.connect(lambda on: (self.rbxml.setEnabled(on), rb_browse.setEnabled(on)))
-        self.rbxml.setEnabled(self.protect.isChecked())
-        rb_browse.setEnabled(self.protect.isChecked())
+        self._rb_browse = rb_browse
+        self.protect.toggled.connect(lambda _on: self._sync_target())
         lay.addWidget(pg)
+        self.t_db.toggled.connect(lambda _on: self._sync_target())
 
         o = QGroupBox("Include")
         ol = QGridLayout(o)
@@ -183,6 +200,23 @@ class ExportDialog(QDialog):
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        self._sync_target()
+
+    def _sync_target(self):
+        xml = self.t_xml.isChecked()
+        for w in self._xml_widgets:
+            w.setEnabled(xml)
+        for w in self._xml_lines:
+            w.setVisible(xml)
+        on = xml and self.protect.isChecked()
+        self.rbxml.setVisible(xml)
+        self._rb_browse.setVisible(xml)
+        self.rbxml.setEnabled(on)
+        self._rb_browse.setEnabled(on)
+        self.c_grid.setEnabled(xml)
+        self.c_key.setEnabled(xml)
+        self.c_ecom.setEnabled(xml)
+        self.c_erat.setEnabled(xml)
 
     def _browse(self):
         p, _ = QFileDialog.getSaveFileName(self, "Save rekordbox XML", self.path.text(), "rekordbox XML (*.xml)")
@@ -198,6 +232,14 @@ class ExportDialog(QDialog):
             self.rbxml.setText(p)
 
     def _accept(self):
+        s = self.settings
+        s.export_target = "xml" if self.t_xml.isChecked() else "rekordbox"
+        s.review_before_export = self.review.isChecked()
+        if s.export_target == "rekordbox":
+            s.protect_existing = self.protect.isChecked()
+            s.export_hot_cues, s.export_memory_cues = self.c_hot.isChecked(), self.c_mem.isChecked()
+            self.accept()
+            return
         if not self.path.text().strip():
             return
         if self.protect.isChecked():

@@ -191,8 +191,8 @@ def test_protected_pads_never_double_booked(tmp_path):
     names = {m.get("Num"): m.get("Name") for m in ET.parse(out).getroot().find("COLLECTION/TRACK").findall("POSITION_MARK")}
     assert names["0"] == "a" and names["1"] == "b" and names["5"] == "loop"
     ours = [names[k] for k in ("2", "3", "4", "6", "7")]
-    assert ours == sorted(ours, key=lambda n: int(n[1:]))      # ours keep time order
-    assert "c0" in ours                                         # intro kept by priority
+    assert names["3"] == "c3" and names["7"] == "c7"            # ours keep their own pad where the DJ left it free
+    assert "c0" in ours                                         # intro kept by priority (bumps a less important cue)
 
 
 def test_dj_cues_survive_repeated_protected_exports(tmp_path):

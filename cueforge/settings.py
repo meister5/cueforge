@@ -35,6 +35,8 @@ class AppSettings:
     snap_to_beat: bool = True
     use_rekordbox: bool = True       # take grid/BPM/key/phrases from the local rekordbox library when available
     export_path: str = ""
+    export_target: str = "rekordbox"      # "rekordbox" = straight into rekordbox's library, "xml" = XML file
+    review_before_export: bool = False    # show the cue review screen before exporting
     export_merge: bool = True
     export_hot_cues: bool = True
     export_memory_cues: bool = True
