@@ -606,8 +606,10 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
             if (i - anchor) % 16 or beats[i] < 0.5 * dur or i - lead < floor_i:
                 continue
             build = bass[max(0, i - 32):i]                       # the 8 bars right before it
-            if rise(i) >= clear and len(build) and float(build.mean()) < typical - 0.5 * clear \
-                    and float(bass[i:i + 16].mean()) >= typical - 0.25 * clear:   # and it really drops (full bass after)
+            after = float(bass[i:i + 16].mean())
+            # against the whole 8-bar build (a long riser creeps up, so the last 2 bars alone hide the drop)
+            if len(build) and float(build.mean()) < typical - 0.5 * clear and after >= typical - 0.25 * clear \
+                    and after - float(build.mean()) >= 0.6 * clear and rise(i) > 0:
                 pick = i
                 break
     if pick is None:

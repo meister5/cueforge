@@ -303,3 +303,19 @@ def test_track_without_a_late_drop_still_mixes_out_over_the_outro(tmp_path):
     place_out(t, 8)
     out = next(c for c in t.cues if c.kind == "out")
     assert out.time == 144.0 + 8.0 or out.time >= 144.0          # where the bass leaves (bar 77), not mid-groove
+
+
+def test_drop_after_a_slow_riser_is_still_the_out_point(tmp_path):
+    """Ya Kidding: bass cut at bar 81, then creeping back up over 24 bars, full drop at bar 105."""
+    from cueforge.library import place_out
+    from cueforge.features import WAVE_FPS
+    t, Cue = _phr_track(tmp_path, [(8, 80), (104, 120)], dur_bars=130)
+    tt = np.arange(t._struct.shape[0]) / WAVE_FPS
+    for k, lvl in enumerate((0.05, 0.08, 0.12, 0.18, 0.25, 0.35)):          # bars 81-104 in 4-bar steps
+        on = (tt >= (80 + 4 * k) * 2.0) & (tt < (84 + 4 * k) * 2.0)
+        t._struct[on, 0], t._struct[on, 1] = lvl, lvl / 2
+    t.cues = [Cue(0.0, "Mix In -8", "#0f0", "mixin", 0), Cue(16.0, "Drop", "#f00", "drop", 1),
+              Cue(160.0, "Break", "#00f", "break"),
+              Cue(200.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(224.0, "Out", "#f80", "out", 3)]
+    place_out(t, 8)
+    assert next(c for c in t.cues if c.kind == "out").time == 208.0
