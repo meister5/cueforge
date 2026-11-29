@@ -31,7 +31,9 @@ Any cue can be turned into a loop (right-click → Loop), and loops are exported
 
 Then you **review**. Every track gets a scrolling, rekordbox-style 3-band waveform with the grid, sections and cues on it. You can play it, jump between cues, drag cues around, fix the grid, change key and energy, and undo anything. When you're happy, **export a rekordbox XML** and import the playlist into rekordbox. Your audio files are never modified.
 
-![CueForge screenshot](docs/screenshot.png)
+![Open a folder, analyze, cues land on the waveform, export to rekordbox](docs/demo.gif)
+
+<sub>Open a folder → analyze (rekordbox's own grid, key and phrases, ~1 s per track) → Phrasing cues on the waveform → export to rekordbox. Waiting parts sped up.</sub>
 
 ## Download
 
