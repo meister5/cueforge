@@ -554,6 +554,27 @@ def retarget_mix_in(track: Track, lead_bars: int = 8) -> None:
     track.cues = [c for c in track.cues if c is b or c.slot < 0 or c.is_loop or abs(c.time - b.time) > 0.05]
 
 
+def _phrase_points(track: Track, beats: np.ndarray, secs: list[float]) -> list[int]:
+    """Beat indices of every phrase start and every 8-bar step inside a phrase (counted from that phrase's own
+    start). rekordbox's phrases when available (they carry phrases CueForge doesn't keep a cue for), else the
+    section cues."""
+    nb_ = lambda t: int(np.argmin(np.abs(beats - t)))  # noqa: E731
+    starts: list[int] = []
+    if track.source == "rekordbox" and track.rb and track.rb.get("phrases"):
+        from .audio import rekordbox_time_offset
+        off = rekordbox_time_offset(track.path)
+        rbt = track.rb["beat_times"]
+        starts = [nb_(rbt[pb - 1] - off) for pb, _ in align_phrases(track) if 0 < pb <= len(rbt)]
+    if not starts:
+        starts = [nb_(x) for x in secs]
+    starts = sorted(set(starts))
+    pts: list[int] = []
+    for k, st in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(beats)
+        pts += list(range(st, end, 32))          # phrase start, then every 8 bars inside the phrase
+    return pts
+
+
 def place_out(track: Track, lead_bars: int = 8) -> None:
     """Put the phrasing Out point (and Mix Out before it) where the next track can take over.
 
@@ -595,16 +616,16 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
         all_r = np.array([abs(rise(i)) for i in range(8, len(bass) - 8, 4)] or [0.0])
         clear = max(0.5, 0.35 * float(np.percentile(all_r, 98)))
 
+    pts = _phrase_points(track, beats, secs)
     pick = None
     # 1. drop swap: the last big drop in the second half, after a real breakdown (bass low over the build)
     if bass is not None:
         typical = float(np.median(bass))
         # every 4-bar line of the phrase grid (anchored on the in point / first section), not just marked sections:
         # the big final drop often has no section marker of its own
-        anchor = nb_(inp.time) if inp is not None else (nb_(secs[0]) if secs else 0)
         jumps = {}
-        for i in range(anchor, len(beats) - 16):
-            if (i - anchor) % 16 or beats[i] < 0.5 * dur or i - lead < floor_i or i < 16:
+        for i in pts:
+            if i >= len(beats) - 16 or beats[i] < 0.5 * dur or i - lead < floor_i or i < 16:
                 continue
             before, after = float(bass[i - 16:i].mean()), float(bass[i:i + 16].mean())
             if after >= typical - 0.25 * clear and after - before >= 0.6 * clear:   # full bass lands here
@@ -619,7 +640,8 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
         base = max([x for x in secs if x < out.time], default=None)
         if not on_phrase and base is None:
             return
-        cands = [] if on_phrase else list(range(nb_(base) + 32, len(beats) - 32 + 1, 32))   # leave >= 8 bars after
+        # phrase-grid points after the last section, leaving >= 8 bars after
+        cands = [] if on_phrase else [i for i in pts if nb_(base) + 32 <= i <= len(beats) - 32]
         roomy = [c for c in cands if c <= len(beats) - 64]                # >= 16 bars: the no-evidence choice
         if not on_phrase and not cands:
             return
@@ -633,7 +655,7 @@ def place_out(track: Track, lead_bars: int = 8) -> None:
         j = max(0, pick - lead)
         if j < floor_i:
             # too close: push Out later on the phrase grid if the track has room, else keep the full lead anyway
-            later = [c for c in range(pick, len(beats) - 32 + 1, 32) if c - lead >= floor_i]
+            later = [c for c in pts if pick <= c <= len(beats) - 32 and c - lead >= floor_i]
             if later:
                 pick = later[0]
                 out.time = round(float(beats[pick]), 4)
