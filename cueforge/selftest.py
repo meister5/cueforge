@@ -75,6 +75,14 @@ def run(argv: list[str]) -> int:
                 raise RuntimeError(err)
             return {"library_found": ok, "tracks": rbsource.count() if ok else 0, "note": err[:120]}
         step("rekordbox", rekordbox)
+
+        def gpu():
+            from PySide6.QtWidgets import QApplication
+
+            from .gui import wavegl
+            QApplication.instance() or QApplication([])
+            return {"opengl": wavegl.gl_available(), "renderer": "GPU" if wavegl.gl_available() else "CPU fallback"}
+        step("gpu", gpu)
         step("export", lambda: len(read_xml(export([t], tmp / "x.xml"))))
 
         def player():
