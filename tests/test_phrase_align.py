@@ -75,3 +75,42 @@ def test_rolling_bass_drop_is_left_alone(tmp_path):
     # bass on everywhere (no clear jump): keep rekordbox's phrase positions
     t = _track(tmp_path, [(0, 100)], offset_beats=4)
     assert align_phrases(t) == [tuple(p) for p in t.rb["phrases"]]
+
+
+def _phr_track(tmp_path, bass_bars, dur_bars=100):
+    from cueforge.structure import Cue
+    p = tmp_path / "b.mp3"
+    p.write_bytes(b"0" * 1000)
+    t = Track(path=p, size=1000, mtime=p.stat().st_mtime)
+    t.duration, t.analyzed, t.grid = dur_bars * 2.0, True, Grid(bpm=120.0, anchor=0.0)   # bar = 2 s
+    n = int(t.duration * WAVE_FPS)
+    tt = np.arange(n) / WAVE_FPS
+    st = np.full((n, 4), 0.05, np.float32)
+    for a, b in bass_bars:
+        on = (tt >= a * 2.0) & (tt < b * 2.0)
+        st[on, 0], st[on, 1] = 2.0, 1.0
+    t._struct, t._wave = st, np.full((n, 3), 120, np.uint8)
+    return t, Cue
+
+
+def test_out_point_snaps_to_phrase_grid_where_bass_leaves(tmp_path):
+    from cueforge.library import place_out
+    # last drop starts at bar 56 (112 s); bass leaves at bar 88 (176 s) = 32 bars later; track is 100 bars
+    t, Cue = _phr_track(tmp_path, [(24, 40), (56, 88)])
+    t.cues = [Cue(112.0, "Drop 2", "#f00", "drop", 6), Cue(112.0, "Drop 2", "#f00", "drop"),
+              Cue(162.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(178.0, "Out", "#f80", "out", 3)]  # off-grid fallback
+    place_out(t)
+    out = next(c for c in t.cues if c.kind == "out")
+    mo = next(c for c in t.cues if c.kind == "mixout")
+    assert out.time == 176.0 and mo.time == 160.0 and mo.name.startswith("Mix Out -8")
+
+
+def test_out_point_without_bass_change_uses_last_8_bar_block_with_room(tmp_path):
+    from cueforge.library import place_out
+    t, Cue = _phr_track(tmp_path, [(0, 100)])          # bass all the way through
+    t.cues = [Cue(112.0, "Drop 2", "#f00", "drop", 6), Cue(112.0, "Drop 2", "#f00", "drop"),
+              Cue(162.0, "Mix Out -8", "#ff0", "mixout", 2), Cue(178.0, "Out", "#f80", "out", 3)]
+    place_out(t)
+    out = next(c for c in t.cues if c.kind == "out")
+    # grid from 112 s in 16 s steps: 128, 144, 160, 176; must leave >= 16 bars (32 s) before 200 s -> 160
+    assert out.time == 160.0
