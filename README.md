@@ -4,7 +4,7 @@
 
 <p align="center"><b>Automatic hot cues, beat grids, key and energy for DJs — review everything in one window, then export to rekordbox.</b><br>
 Free and open source. Runs locally on your computer. No account, no subscription.<br>
-<i>Built with Claude: the code was written by Anthropic's AI, directed and tested by a working DJ.</i></p>
+<i>Built by a Computer Engineering student who DJs, with Claude (Anthropic's AI) writing the code. See <a href="#about-me--how-this-was-made">About me</a>.</i></p>
 
 ---
 
@@ -115,11 +115,13 @@ pyinstaller packaging/cueforge.spec --noconfirm   # Windows build (put the model
 
 The ONNX model can be regenerated from the official checkpoint with `tools/export_model.py`.
 
-## How this was made
+## About me / how this was made
 
-Straight up: CueForge was built with **Claude** (Anthropic's AI). I'm a DJ, not a programmer. I decided what it should do, how the cues should be placed and what felt wrong, and Claude wrote the code. Every feature was then tested against my real rekordbox library (230+ tracks: grids, keys and phrase cues checked against rekordbox track by track) and by driving the app on my own laptop. The commit history shows Claude as co-author on every commit.
+I'm Eren, a **Computer Engineering student at NJIT**, and I DJ. **I'm looking for an internship or full-time role** in software, embedded or systems engineering. If you're hiring, reach out through my GitHub profile ([@meister5](https://github.com/meister5)).
 
-If you find something broken, open an issue. That feedback goes straight into the next version.
+CueForge is an AI-assisted engineering project. I designed the product and owned the requirements and the verification: how cues should be placed for real phrasing, what "1:1 with rekordbox" has to mean, and the test plan. Every feature was checked against my own rekordbox library (230+ tracks, with grids, keys and phrase cues compared to rekordbox track by track) and by driving the app on my laptop. The code itself was written with **Claude** (Anthropic's AI), and every commit lists Claude as co-author. I'm saying that up front rather than letting someone find it.
+
+Found a bug or a cue that's in the wrong place? Open an issue. It goes straight into the next version.
 
 ## License
 
